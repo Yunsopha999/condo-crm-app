@@ -1,26 +1,38 @@
 import { createClient } from '@supabase/supabase-js';
 import { NextResponse } from 'next/server';
 
-const supabaseAdmin = createClient(
-  process.env.NEXT_PUBLIC_SUPABASE_URL!,
-  process.env.SUPABASE_SERVICE_ROLE_KEY! // ត្រូវដាក់ក្នុង .env.local និង Vercel
-);
+export const dynamic = 'force-dynamic';
 
 export async function POST(req: Request) {
   try {
+    const supabaseUrl = process.env.NEXT_PUBLIC_SUPABASE_URL;
+    const serviceRoleKey = process.env.SUPABASE_SERVICE_ROLE_KEY;
+
+    if (!supabaseUrl || !serviceRoleKey) {
+      return NextResponse.json(
+        { error: 'ខ្វះ NEXT_PUBLIC_SUPABASE_URL ឬ SUPABASE_SERVICE_ROLE_KEY ក្នុង Environment Variables' },
+        { status: 500 }
+      );
+    }
+
+    const supabaseAdmin = createClient(supabaseUrl, serviceRoleKey);
     const { fullName, email, password } = await req.json();
 
-    // ១. បង្កើតគណនីក្នុង Supabase Auth
+    if (!fullName || !email || !password) {
+      return NextResponse.json({ error: 'សូមបំពេញព័ត៌មានឱ្យគ្រប់គ្រាន់' }, { status: 400 });
+    }
+
     const { data: authData, error: authError } = await supabaseAdmin.auth.admin.createUser({
       email,
       password,
-      email_confirm: true, // បញ្ជាក់អ៊ីមែលស្វ័យប្រវត្តិ
+      email_confirm: true,
       user_metadata: { full_name: fullName, role: 'sales' },
     });
 
-    if (authError) return NextResponse.json({ error: authError.message }, { status: 400 });
+    if (authError) {
+      return NextResponse.json({ error: authError.message }, { status: 400 });
+    }
 
-    // ២. បញ្ចូលតួនាទី role = 'sales' ទៅតារាង profiles (បើបងមានតារាង profiles)
     await supabaseAdmin.from('profiles').upsert({
       id: authData.user.id,
       full_name: fullName,
@@ -30,6 +42,6 @@ export async function POST(req: Request) {
 
     return NextResponse.json({ success: true, user: authData.user });
   } catch (err: any) {
-    return NextResponse.json({ error: err.message }, { status: 500 });
+    return NextResponse.json({ error: err.message || 'Server error' }, { status: 500 });
   }
 }
