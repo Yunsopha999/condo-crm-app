@@ -1,852 +1,648 @@
 'use client';
 
-import { useEffect, useMemo, useState } from 'react';
-import { useRouter } from 'next/navigation';
+import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
+import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
+import {
+  Building2,
+  Home,
+  Users,
+  Calendar,
+  LayoutDashboard,
+  LogOut,
+  Plus,
+  Search,
+  SlidersHorizontal,
+  Phone,
+  MessageCircle,
+  FileText,
+  Sparkles,
+  Clock,
+  KeyRound,
+  Handshake,
+  BadgeCheck,
+  UserCircle2,
+  Bell,
+} from 'lucide-react';
 
-type LeadStatus = 'new' | 'contacted' | 'viewing' | 'closed' | 'lost';
+type LeadStatus = 'new' | 'contacted' | 'viewing' | 'closed';
 
 interface Lead {
   id: string;
-  name: string;
+  full_name: string;
   phone: string;
-  source: string;
-  project: string;
+  project_name?: string;
+  unit_code?: string;
   status: LeadStatus;
-  next_follow_up: string | null;
-  notes: string;
+  notes?: string;
   created_at: string;
+  next_follow_up?: string;
 }
-
-const STATUS_META: Record<
-  LeadStatus,
-  { label: string; bg: string; color: string; border: string }
-> = {
-  new: { label: 'Lead ថ្មី', bg: '#eff6ff', color: '#1d4ed8', border: '#bfdbfe' },
-  contacted: { label: 'បានទាក់ទង', bg: '#fffbeb', color: '#b45309', border: '#fde68a' },
-  viewing: { label: 'ណាត់មើលបន្ទប់', bg: '#f5f3ff', color: '#6d28d9', border: '#ddd6fe' },
-  closed: { label: 'បិទការលក់បាន', bg: '#ecfdf5', color: '#047857', border: '#a7f3d0' },
-  lost: { label: 'បាត់បង់', bg: '#f1f5f9', color: '#475569', border: '#cbd5e1' },
-};
 
 export default function SalesWorkspacePage() {
   const router = useRouter();
-  const [userEmail, setUserEmail] = useState('');
-  const [userId, setUserId] = useState('');
-  const [isAdmin, setIsAdmin] = useState(false);
-  const [today, setToday] = useState('');
-  const [loading, setLoading] = useState(true);
-  const [saving, setSaving] = useState(false);
-  const [errorMsg, setErrorMsg] = useState('');
-  const [toastMsg, setToastMsg] = useState('');
-
+  const [userEmail, setUserEmail] = useState('yunsopha299@gmail.com');
   const [leads, setLeads] = useState<Lead[]>([]);
-  const [search, setSearch] = useState('');
-  const [filterStatus, setFilterStatus] = useState<'all' | 'today' | LeadStatus>('all');
-  const [showForm, setShowForm] = useState(false);
-  const [editingId, setEditingId] = useState<string | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [searchQuery, setSearchQuery] = useState('');
+  const [statusFilter, setStatusFilter] = useState<'all' | LeadStatus>('all');
+  const [showAddModal, setShowAddModal] = useState(false);
 
-  const [name, setName] = useState('');
-  const [phone, setPhone] = useState('');
-  const [source, setSource] = useState('Facebook Ads');
-  const [project, setProject] = useState('L Tower 3 - 1BR');
-  const [status, setStatus] = useState<LeadStatus>('new');
-  const [nextFollowUp, setNextFollowUp] = useState('');
-  const [notes, setNotes] = useState('');
-
-  const notify = (msg: string) => {
-    setToastMsg(msg);
-    setTimeout(() => setToastMsg(''), 2500);
-  };
+  // Form state for adding a new lead
+  const [newName, setNewName] = useState('');
+  const [newPhone, setNewPhone] = useState('');
+  const [newProject, setNewProject] = useState('');
+  const [newUnit, setNewUnit] = useState('');
+  const [newNotes, setNewNotes] = useState('');
 
   useEffect(() => {
-    setToday(new Date().toISOString().split('T')[0]);
-
-    const init = async () => {
-      const { data: userData } = await supabase.auth.getUser();
-      if (!userData.user) {
-        router.replace('/login');
-        return;
-      }
-      setUserEmail(userData.user.email || '');
-      setUserId(userData.user.id);
-
-      const { data: profileData } = await supabase
-        .from('profiles')
-        .select('role')
-        .eq('id', userData.user.id)
-        .single();
-      setIsAdmin(profileData?.role === 'admin');
+    async function loadData() {
+      const { data: { user } } = await supabase.auth.getUser();
+      if (user?.email) setUserEmail(user.email);
 
       const { data, error } = await supabase
         .from('leads')
         .select('*')
         .order('created_at', { ascending: false });
 
-      if (error) {
-        setErrorMsg('មិនអាចទាញទិន្នន័យពី Database បានទេ៖ ' + error.message);
-      } else {
-        setLeads((data as Lead[]) || []);
+      if (!error && data) {
+        setLeads(data as Lead[]);
       }
       setLoading(false);
-    };
-    init();
-  }, [router]);
-
-  const resetForm = () => {
-    setEditingId(null);
-    setName('');
-    setPhone('');
-    setSource('Facebook Ads');
-    setProject('L Tower 3 - 1BR');
-    setStatus('new');
-    setNextFollowUp('');
-    setNotes('');
-  };
-
-  const openAddForm = () => {
-    resetForm();
-    setShowForm(true);
-  };
-
-  const openEditForm = (lead: Lead) => {
-    setEditingId(lead.id);
-    setName(lead.name);
-    setPhone(lead.phone);
-    setSource(lead.source || 'Facebook Ads');
-    setProject(lead.project || '');
-    setStatus(lead.status);
-    setNextFollowUp(lead.next_follow_up || '');
-    setNotes(lead.notes || '');
-    setShowForm(true);
-    window.scrollTo({ top: 0, behavior: 'smooth' });
-  };
+    }
+    loadData();
+  }, []);
 
   const handleLogout = async () => {
     await supabase.auth.signOut();
-    router.replace('/login');
+    router.push('/login');
   };
 
-  const handleSubmit = async (e: React.FormEvent) => {
+  const handleAddLead = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!name.trim() || !phone.trim()) return;
+    if (!newName.trim() || !newPhone.trim()) return;
 
-    setSaving(true);
-    setErrorMsg('');
+    const { data, error } = await supabase
+      .from('leads')
+      .insert([
+        {
+          full_name: newName,
+          phone: newPhone,
+          project_name: newProject || 'L Tower Condo',
+          unit_code: newUnit || 'Unit TBD',
+          status: 'new',
+          notes: newNotes,
+        },
+      ])
+      .select();
 
-    const payload = {
-      name: name.trim(),
-      phone: phone.trim(),
-      source,
-      project: project.trim(),
-      status,
-      next_follow_up: nextFollowUp || null,
-      notes: notes.trim(),
-    };
-
-    if (editingId) {
-      const { data, error } = await supabase
-        .from('leads')
-        .update(payload)
-        .eq('id', editingId)
-        .select()
-        .single();
-
-      setSaving(false);
-      if (error) {
-        setErrorMsg('កែប្រែមិនបានទេ៖ ' + error.message);
-        return;
-      }
-      setLeads((prev) => prev.map((l) => (l.id === editingId ? (data as Lead) : l)));
-      notify('បានកែប្រែព័ត៌មានអតិថិជនជោគជ័យ');
-    } else {
-      const { data, error } = await supabase
-        .from('leads')
-        .insert([{ ...payload, user_id: userId }])
-        .select()
-        .single();
-
-      setSaving(false);
-      if (error) {
-        setErrorMsg('រក្សាទុកមិនបានទេ៖ ' + error.message);
-        return;
-      }
-      setLeads((prev) => [data as Lead, ...prev]);
-      notify('បានបន្ថែមអតិថិជនថ្មីជោគជ័យ');
+    if (!error && data) {
+      setLeads((prev) => [data[0] as Lead, ...prev]);
+      setNewName('');
+      setNewPhone('');
+      setNewProject('');
+      setNewUnit('');
+      setNewNotes('');
+      setShowAddModal(false);
     }
-
-    resetForm();
-    setShowForm(false);
   };
 
-  const handleStatusChange = async (id: string, newStatus: LeadStatus) => {
-    setErrorMsg('');
-    const { error } = await supabase.from('leads').update({ status: newStatus }).eq('id', id);
+  // Statistics calculations
+  const totalLeads = leads.length;
+  const newLeadsCount = leads.filter((l) => l.status === 'new').length;
+  const contactedCount = leads.filter((l) => l.status === 'contacted').length;
+  const viewingCount = leads.filter((l) => l.status === 'viewing').length;
+  const closedCount = leads.filter((l) => l.status === 'closed').length;
+  const todayStr = new Date().toISOString().split('T')[0];
+  const todayAppointments = leads.filter((l) => l.next_follow_up?.startsWith(todayStr)).length;
 
-    if (error) {
-      setErrorMsg('កែស្ថានភាពមិនបានទេ៖ ' + error.message);
-      return;
+  // Filtered leads
+  const filteredLeads = leads.filter((lead) => {
+    const matchesStatus = statusFilter === 'all' || lead.status === statusFilter;
+    const q = searchQuery.toLowerCase();
+    const matchesSearch =
+      !q ||
+      lead.full_name?.toLowerCase().includes(q) ||
+      lead.phone?.toLowerCase().includes(q) ||
+      lead.project_name?.toLowerCase().includes(q) ||
+      lead.notes?.toLowerCase().includes(q);
+    return matchesStatus && matchesSearch;
+  });
+
+  const getStatusBadge = (status: LeadStatus) => {
+    switch (status) {
+      case 'new':
+        return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-700">ថ្មី</span>;
+      case 'contacted':
+        return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-700">កំពុងទំនាក់ទំនង</span>;
+      case 'viewing':
+        return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-700">ណាត់មើលបន្ទប់</span>;
+      case 'closed':
+        return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-700">បិទការលក់</span>;
     }
-
-    setLeads((prev) => prev.map((l) => (l.id === id ? { ...l, status: newStatus } : l)));
-    notify('បានផ្លាស់ប្តូរស្ថានភាព');
-  };
-
-  const handleDeleteLead = async (lead: Lead) => {
-    if (!window.confirm(`តើអ្នកពិតជាចង់លុប "${lead.name}" មែនទេ?`)) return;
-
-    setErrorMsg('');
-    const { error } = await supabase.from('leads').delete().eq('id', lead.id);
-
-    if (error) {
-      setErrorMsg('លុបមិនបានទេ៖ ' + error.message);
-      return;
-    }
-
-    setLeads((prev) => prev.filter((l) => l.id !== lead.id));
-    notify('បានលុបទិន្នន័យរួចរាល់');
-  };
-
-  const handleCopyPhone = (phoneNum: string) => {
-    navigator.clipboard.writeText(phoneNum);
-    notify(`បានចម្លងលេខ ${phoneNum}`);
-  };
-
-  const filteredLeads = useMemo(() => {
-    return leads.filter((lead) => {
-      const q = search.trim().toLowerCase();
-      const matchSearch =
-        !q ||
-        lead.name.toLowerCase().includes(q) ||
-        lead.phone.toLowerCase().includes(q) ||
-        lead.project.toLowerCase().includes(q) ||
-        (lead.notes || '').toLowerCase().includes(q);
-
-      if (filterStatus === 'today') {
-        return (
-          matchSearch &&
-          !!today &&
-          lead.next_follow_up === today &&
-          lead.status !== 'closed' &&
-          lead.status !== 'lost'
-        );
-      }
-      const matchStatus = filterStatus === 'all' || lead.status === filterStatus;
-      return matchSearch && matchStatus;
-    });
-  }, [leads, search, filterStatus, today]);
-
-  if (loading) {
-    return (
-      <div
-        style={{
-          minHeight: '100vh',
-          display: 'flex',
-          alignItems: 'center',
-          justifyContent: 'center',
-          background: '#f8fafc',
-          color: '#475569',
-          fontFamily: 'system-ui, -apple-system, sans-serif',
-        }}
-      >
-        កំពុងផ្ទុកទិន្នន័យ...
-      </div>
-    );
-  }
-
-  const todayFollowUpCount = leads.filter(
-    (l) => !!today && l.next_follow_up === today && l.status !== 'closed' && l.status !== 'lost'
-  ).length;
-
-  const stats = [
-    { label: 'Leads សរុប', value: leads.length, color: '#0f172a', filter: 'all' as const },
-    { label: 'ណាត់ថ្ងៃនេះ', value: todayFollowUpCount, color: '#d97706', filter: 'today' as const },
-    {
-      label: 'Lead ថ្មី',
-      value: leads.filter((l) => l.status === 'new').length,
-      color: '#2563eb',
-      filter: 'new' as const,
-    },
-    {
-      label: 'ណាត់មើលបន្ទប់',
-      value: leads.filter((l) => l.status === 'viewing').length,
-      color: '#7c3aed',
-      filter: 'viewing' as const,
-    },
-    {
-      label: 'បិទការលក់បាន',
-      value: leads.filter((l) => l.status === 'closed').length,
-      color: '#059669',
-      filter: 'closed' as const,
-    },
-  ];
-
-  const inputStyle: React.CSSProperties = {
-    width: '100%',
-    padding: '10px 12px',
-    borderRadius: 10,
-    border: '1px solid #cbd5e1',
-    fontSize: 14,
-    background: '#fff',
-    color: '#0f172a',
-    boxSizing: 'border-box',
-    outline: 'none',
   };
 
   return (
-    <div
-      style={{
-        minHeight: '100vh',
-        background: '#f8fafc',
-        color: '#0f172a',
-        fontFamily: 'system-ui, -apple-system, sans-serif',
-      }}
-    >
-  <header
-        style={{
-          background: 'rgba(255, 255, 255, 0.94)',
-          backdropFilter: 'blur(8px)',
-          borderBottom: '1px solid #e2e8f0',
-          position: 'sticky',
-          top: 0,
-          zIndex: 10,
-        }}
-      >
-        <div
-          style={{
-            maxWidth: 1180,
-            margin: '0 auto',
-            padding: '16px 24px',
-            display: 'flex',
-            flexWrap: 'wrap',
-            alignItems: 'center',
-            justifyContent: 'space-between',
-            gap: 12,
-          }}
-        >
+    <div className="min-h-screen bg-slate-50 flex flex-col lg:flex-row font-sans text-slate-900">
+      {/* ==================== DESKTOP SIDEBAR ==================== */}
+      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-[#0B1528] text-white z-30">
+        {/* Logo */}
+        <div className="flex items-center gap-3 px-6 py-6 border-b border-slate-800/80">
+          <div className="p-2 rounded-lg bg-slate-800/80 text-white">
+            <Building2 className="w-6 h-6" />
+          </div>
           <div>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <h1 style={{ margin: 0, fontSize: 22, fontWeight: 700, letterSpacing: '-0.01em' }}>
-                Sales Workspace
-              </h1>
-              <span
-                style={{
-                  background: '#ecfdf5',
-                  color: '#047857',
-                  border: '1px solid #a7f3d0',
-                  borderRadius: 999,
-                  padding: '2px 10px',
-                  fontSize: 11,
-                  fontWeight: 700,
-                  letterSpacing: '0.04em',
-                }}
-              >
-                SALES
-              </span>
-            </div>
-            <p style={{ margin: '4px 0 0', fontSize: 13, color: '#64748b' }}>
-              គណនី៖ {userEmail}
-            </p>
+            <h1 className="font-bold tracking-wide text-base leading-none">CONDO CRM</h1>
+            <span className="inline-block mt-1.5 text-[10px] font-semibold tracking-wider px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+              SALES WORKSPACE
+            </span>
           </div>
+        </div>
 
-          <div style={{ display: 'flex', gap: 10, alignItems: 'center', flexWrap: 'wrap' }}>
-            <Link
-              href="/units"
-              style={{
-                background: '#f1f5f9',
-                color: '#334155',
-                border: '1px solid #cbd5e1',
-                borderRadius: 10,
-                padding: '10px 14px',
-                fontSize: 14,
-                fontWeight: 600,
-                textDecoration: 'none',
-              }}
-            >
-              Units Inventory
-            </Link>
-            {isAdmin && (
-              <Link
-                href="/admin"
-                style={{
-                  background: '#0f172a',
-                  color: '#fff',
-                  borderRadius: 10,
-                  padding: '10px 14px',
-                  fontSize: 14,
-                  fontWeight: 600,
-                  textDecoration: 'none',
-                }}
-              >
-                Admin Dashboard
-              </Link>
-            )}
-            <button
-              type="button"
-              onClick={() => (showForm ? (resetForm(), setShowForm(false)) : openAddForm())}
-              style={{
-                background: '#2563eb',
-                color: '#fff',
-                border: 'none',
-                borderRadius: 10,
-                padding: '10px 16px',
-                fontSize: 14,
-                fontWeight: 600,
-                cursor: 'pointer',
-              }}
-            >
-              {showForm ? 'បិទ Form' : '+ បន្ថែមអតិថិជនថ្មី'}
-            </button>
-            <button
-              type="button"
-              onClick={handleLogout}
-              style={{
-                background: '#fff',
-                color: '#334155',
-                border: '1px solid #cbd5e1',
-                borderRadius: 10,
-                padding: '10px 16px',
-                fontSize: 14,
-                fontWeight: 500,
-                cursor: 'pointer',
-              }}
-            >
-              ចាកចេញ
-            </button>
+        {/* Navigation Links */}
+        <nav className="flex-1 px-4 py-6 space-y-1.5">
+          <Link
+            href="/sales"
+            className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl bg-blue-600/20 text-blue-400 font-medium border-l-4 border-blue-500"
+          >
+            <Home className="w-5 h-5" />
+            <span>ទំព័រដើម</span>
+          </Link>
+          <Link
+            href="/units"
+            className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-slate-300 hover:bg-slate-800/70 hover:text-white transition"
+          >
+            <Building2 className="w-5 h-5" />
+            <span>បញ្ជីបន្ទប់ (Units)</span>
+          </Link>
+          <button
+            onClick={() => setStatusFilter('all')}
+            className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-slate-300 hover:bg-slate-800/70 hover:text-white transition"
+          >
+            <Users className="w-5 h-5" />
+            <span>អតិថិជន (Leads)</span>
+          </button>
+          <button
+            onClick={() => setStatusFilter('viewing')}
+            className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-slate-300 hover:bg-slate-800/70 hover:text-white transition"
+          >
+            <Calendar className="w-5 h-5" />
+            <span>ការណាត់ជួប</span>
+          </button>
+          <Link
+            href="/admin"
+            className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-slate-300 hover:bg-slate-800/70 hover:text-white transition"
+          >
+            <LayoutDashboard className="w-5 h-5" />
+            <span>Admin Dashboard</span>
+          </Link>
+        </nav>
+
+        {/* Bottom User Profile */}
+        <div className="p-4 border-t border-slate-800/80 space-y-3">
+          <div className="flex items-center gap-3 px-2">
+            <div className="w-9 h-9 rounded-full bg-slate-700 flex items-center justify-center font-bold text-sm text-white shrink-0">
+              YS
+            </div>
+            <div className="overflow-hidden">
+              <p className="text-sm font-semibold text-white truncate">យុន សុផា</p>
+              <p className="text-xs text-slate-400 truncate">{userEmail}</p>
+            </div>
           </div>
+          <button
+            onClick={handleLogout}
+            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-slate-300 hover:bg-red-500/10 hover:text-red-400 transition"
+          >
+            <LogOut className="w-4 h-4" />
+            <span>ចាកចេញ</span>
+          </button>
+        </div>
+      </aside>
+
+      {/* ==================== MOBILE TOP BAR ==================== */}
+      <header className="lg:hidden bg-[#0B1528] text-white px-4 py-3.5 flex items-center justify-between sticky top-0 z-30">
+        <div className="flex items-center gap-2.5">
+          <Building2 className="w-6 h-6 text-white" />
+          <span className="font-bold tracking-wide text-base">CONDO CRM</span>
+          <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+            SALES WORKSPACE
+          </span>
         </div>
       </header>
 
-      <main style={{ maxWidth: 1180, margin: '0 auto', padding: '24px' }}>
-        {toastMsg && (
-          <div
-            style={{
-              background: '#ecfdf5',
-              color: '#065f46',
-              border: '1px solid #a7f3d0',
-              borderRadius: 12,
-              padding: '10px 16px',
-              marginBottom: 16,
-              fontSize: 14,
-              fontWeight: 500,
-            }}
-          >
-            {toastMsg}
-          </div>
-        )}
-
-        {errorMsg && (
-          <div
-            style={{
-              background: '#fef2f2',
-              color: '#b91c1c',
-              border: '1px solid #fecaca',
-              borderRadius: 12,
-              padding: '12px 16px',
-              marginBottom: 16,
-              fontSize: 14,
-            }}
-          >
-            {errorMsg}
-          </div>
-        )}
-
-        <div
-          style={{
-            display: 'grid',
-            gridTemplateColumns: 'repeat(auto-fit, minmax(180px, 1fr))',
-            gap: 14,
-            marginBottom: 20,
-          }}
-        >
-          {stats.map((s) => {
-            const active = filterStatus === s.filter;
-            return (
+      {/* ==================== MAIN CONTENT ==================== */}
+      <main className="flex-1 lg:pl-64 pb-24 lg:pb-12">
+        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-5 lg:pt-8 space-y-5 lg:space-y-6">
+          {/* Desktop Top Greeting Header */}
+          <div className="hidden lg:flex items-center justify-between">
+            <div>
+              <h2 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
+                សួស្តី, យុន សុផា
+                <BadgeCheck className="w-6 h-6 text-blue-600 fill-blue-50" />
+              </h2>
+              <p className="text-sm text-slate-500 mt-0.5">{userEmail}</p>
+            </div>
+            <div className="flex items-center gap-3">
               <button
-                key={s.label}
-                type="button"
-                onClick={() => setFilterStatus(s.filter)}
-                style={{
-                  textAlign: 'left',
-                  background: '#fff',
-                  border: active ? `2px solid ${s.color}` : '1px solid #e2e8f0',
-                  borderRadius: 14,
-                  padding: 16,
-                  cursor: 'pointer',
-                  boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)',
-                }}
+                onClick={() => setShowAddModal(true)}
+                className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-xl font-medium text-sm shadow-sm transition cursor-pointer"
               >
-                <div style={{ fontSize: 13, color: '#64748b' }}>{s.label}</div>
-                <div style={{ fontSize: 26, fontWeight: 700, color: s.color, marginTop: 6 }}>
-                  {s.value}
-                </div>
+                <Plus className="w-4 h-4" />
+                <span>បន្ថែមអតិថិជនថ្មី</span>
               </button>
-            );
-          })}
-        </div>
+              <button className="p-2.5 rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50">
+                <Bell className="w-5 h-5" />
+              </button>
+            </div>
+          </div>
 
-        {showForm && (
-          <form
-            onSubmit={handleSubmit}
-            style={{
-              background: '#fff',
-              border: '1px solid #e2e8f0',
-              borderRadius: 14,
-              padding: 20,
-              marginBottom: 20,
-              boxShadow: '0 4px 14px rgba(15, 23, 42, 0.05)',
-            }}
-          >
-            <h2 style={{ margin: '0 0 16px', fontSize: 17, fontWeight: 700 }}>
-              {editingId ? 'កែប្រែព័ត៌មានអតិថិជន' : 'បន្ថែមអតិថិជនថ្មី'}
-            </h2>
+          {/* Mobile Greeting & Quick Actions */}
+          <div className="lg:hidden space-y-4">
+            <div className="flex items-center gap-3">
+              <div className="w-12 h-12 rounded-full bg-slate-200 flex items-center justify-center font-bold text-slate-700 text-base shrink-0">
+                YS
+              </div>
+              <div>
+                <h2 className="text-lg font-bold text-slate-900 flex items-center gap-1.5">
+                  សួស្តី, យុន សុផា
+                  <BadgeCheck className="w-5 h-5 text-blue-600 fill-blue-50" />
+                </h2>
+                <p className="text-xs text-slate-500">គណនី៖ {userEmail}</p>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2.5">
+              <Link
+                href="/units"
+                className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-white border border-slate-200 text-sm font-medium text-slate-800 shadow-xs"
+              >
+                <Building2 className="w-4 h-4 text-slate-500" />
+                Units Inventory
+              </Link>
+              <Link
+                href="/admin"
+                className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-white border border-slate-200 text-sm font-medium text-slate-800 shadow-xs"
+              >
+                <LayoutDashboard className="w-4 h-4 text-slate-500" />
+                Admin Dashboard
+              </Link>
+              <button
+                onClick={() => setShowAddModal(true)}
+                className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-blue-600 text-white text-sm font-medium shadow-xs"
+              >
+                <Plus className="w-4 h-4" />
+                បន្ថែមអតិថិជនថ្មី
+              </button>
+              <button
+                onClick={handleLogout}
+                className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-white border border-slate-200 text-sm font-medium text-slate-800 shadow-xs"
+              >
+                <LogOut className="w-4 h-4 text-slate-500" />
+                ចាកចេញ
+              </button>
+            </div>
+          </div>
+
+          {/* ==================== STATS CARDS ==================== */}
+          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 lg:gap-4">
+            {/* Total Leads */}
             <div
-              style={{
-                display: 'grid',
-                gridTemplateColumns: 'repeat(auto-fit, minmax(220px, 1fr))',
-                gap: 14,
-              }}
+              onClick={() => setStatusFilter('all')}
+              className={`bg-white p-4 rounded-2xl border-2 cursor-pointer transition shadow-xs ${
+                statusFilter === 'all' ? 'border-blue-500' : 'border-slate-200 hover:border-blue-300'
+              }`}
             >
-              <div>
-                <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 6 }}>
-                  ឈ្មោះអតិថិជន *
-                </label>
-                <input
-                  required
-                  value={name}
-                  onChange={(e) => setName(e.target.value)}
-                  placeholder="ឧ. សុខ ដារ៉ា"
-                  style={inputStyle}
-                />
+              <div className="flex items-center justify-between mb-2">
+                <Users className="w-6 h-6 text-blue-600" />
+                <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-blue-50 text-blue-600">
+                  សរុប
+                </span>
               </div>
-              <div>
-                <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 6 }}>
-                  លេខទូរស័ព្ទ *
-                </label>
-                <input
-                  required
-                  value={phone}
-                  onChange={(e) => setPhone(e.target.value)}
-                  placeholder="ឧ. 012 345 678"
-                  style={inputStyle}
-                />
-              </div>
-              <div>
-                <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 6 }}>
-                  ប្រភព
-                </label>
-                <select value={source} onChange={(e) => setSource(e.target.value)} style={inputStyle}>
-                  <option>Facebook Ads</option>
-                  <option>TikTok</option>
-                  <option>Telegram</option>
-                  <option>Walk-in</option>
-                  <option>Referral</option>
-                </select>
-              </div>
-              <div>
-                <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 6 }}>
-                  គម្រោង / Unit
-                </label>
-                <input
-                  value={project}
-                  onChange={(e) => setProject(e.target.value)}
-                  placeholder="ឧ. L Tower 3 - 1BR"
-                  style={inputStyle}
-                />
-              </div>
-              <div>
-                <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 6 }}>
-                  ស្ថានភាព
-                </label>
-                <select
-                  value={status}
-                  onChange={(e) => setStatus(e.target.value as LeadStatus)}
-                  style={inputStyle}
-                >
-                  <option value="new">Lead ថ្មី</option>
-                  <option value="contacted">បានទាក់ទង</option>
-                  <option value="viewing">ណាត់មើលបន្ទប់</option>
-                  <option value="closed">បិទការលក់បាន</option>
-                  <option value="lost">បាត់បង់</option>
-                </select>
-              </div>
-              <div>
-                <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 6 }}>
-                  ថ្ងៃ Follow-up បន្ទាប់
-                </label>
-                <input
-                  type="date"
-                  value={nextFollowUp}
-                  onChange={(e) => setNextFollowUp(e.target.value)}
-                  style={inputStyle}
-                />
+              <p className="text-xs font-medium text-slate-500">Leads សរុប</p>
+              <p className="text-2xl font-bold text-slate-900 mt-0.5">{totalLeads}</p>
+              <div className="w-full bg-slate-100 h-1.5 rounded-full mt-2.5 overflow-hidden">
+                <div className="bg-blue-600 h-full rounded-full w-2/3"></div>
               </div>
             </div>
 
-            <div style={{ marginTop: 14 }}>
-              <label style={{ display: 'block', fontSize: 13, fontWeight: 600, marginBottom: 6 }}>
-                កំណត់ចំណាំ
-              </label>
-              <input
-                value={notes}
-                onChange={(e) => setNotes(e.target.value)}
-                placeholder="ព័ត៌មានបន្ថែម ដូចជាតម្រូវការជាន់ ថវិកា ឬម៉ោងណាត់..."
-                style={inputStyle}
-              />
+            {/* Today Appointments (Mobile order 2, Desktop order 3) */}
+            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs order-2 lg:order-3">
+              <div className="flex items-center justify-between mb-2">
+                <Clock className="w-6 h-6 text-amber-500" />
+              </div>
+              <p className="text-xs font-medium text-slate-500">ណាត់ថ្ងៃនេះ</p>
+              <p className="text-2xl font-bold text-amber-500 mt-0.5">{todayAppointments}</p>
             </div>
 
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 10, marginTop: 16 }}>
-              <button
-                type="button"
-                onClick={() => {
-                  resetForm();
-                  setShowForm(false);
-                }}
-                style={{
-                  background: '#fff',
-                  color: '#334155',
-                  border: '1px solid #cbd5e1',
-                  borderRadius: 10,
-                  padding: '9px 14px',
-                  fontSize: 14,
-                  cursor: 'pointer',
-                }}
-              >
-                បោះបង់
-              </button>
-              <button
-                type="submit"
-                disabled={saving}
-                style={{
-                  background: saving ? '#93c5fd' : '#2563eb',
-                  color: '#fff',
-                  border: 'none',
-                  borderRadius: 10,
-                  padding: '9px 16px',
-                  fontSize: 14,
-                  fontWeight: 600,
-                  cursor: saving ? 'not-allowed' : 'pointer',
-                }}
-              >
-                {saving
-                  ? 'កំពុងរក្សាទុក...'
-                  : editingId
-                  ? 'រក្សាទុកការកែប្រែ'
-                  : 'រក្សាទុកអតិថិជន'}
-              </button>
-            </div>
-          </form>
-        )}
-
-        <div
-          style={{
-            background: '#fff',
-            border: '1px solid #e2e8f0',
-            borderRadius: 14,
-            overflow: 'hidden',
-            boxShadow: '0 1px 2px rgba(15, 23, 42, 0.04)',
-          }}
-        >
-          <div
-            style={{
-              padding: 16,
-              borderBottom: '1px solid #e2e8f0',
-              display: 'flex',
-              flexWrap: 'wrap',
-              gap: 12,
-              justifyContent: 'space-between',
-            }}
-          >
-            <input
-              value={search}
-              onChange={(e) => setSearch(e.target.value)}
-              placeholder="ស្វែងរកឈ្មោះ លេខទូរស័ព្ទ គម្រោង ឬកំណត់ចំណាំ..."
-              style={{ ...inputStyle, maxWidth: 360 }}
-            />
-            <select
-              value={filterStatus}
-              onChange={(e) => setFilterStatus(e.target.value as 'all' | 'today' | LeadStatus)}
-              style={{ ...inputStyle, maxWidth: 210 }}
+            {/* New Leads (Mobile order 3, Desktop order 2) */}
+            <div
+              onClick={() => setStatusFilter('new')}
+              className={`bg-white p-4 rounded-2xl border cursor-pointer transition shadow-xs order-3 lg:order-2 ${
+                statusFilter === 'new' ? 'border-blue-500 ring-1 ring-blue-500' : 'border-slate-200 hover:border-blue-300'
+              }`}
             >
-              <option value="all">ស្ថានភាពទាំងអស់</option>
-              <option value="today">ណាត់ថ្ងៃនេះ</option>
-              <option value="new">Lead ថ្មី</option>
-              <option value="contacted">បានទាក់ទង</option>
-              <option value="viewing">ណាត់មើលបន្ទប់</option>
-              <option value="closed">បិទការលក់បាន</option>
-              <option value="lost">បាត់បង់</option>
-            </select>
+              <div className="flex items-center justify-between mb-2">
+                <Sparkles className="w-6 h-6 text-blue-600" />
+                <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-blue-50 text-blue-600">
+                  ទើបចូល
+                </span>
+              </div>
+              <p className="text-xs font-medium text-slate-500">Lead ថ្មី</p>
+              <p className="text-2xl font-bold text-blue-600 mt-0.5">{newLeadsCount}</p>
+            </div>
+
+            {/* Viewing */}
+            <div
+              onClick={() => setStatusFilter('viewing')}
+              className={`bg-white p-4 rounded-2xl border cursor-pointer transition shadow-xs order-4 ${
+                statusFilter === 'viewing' ? 'border-purple-500 ring-1 ring-purple-500' : 'border-slate-200 hover:border-purple-300'
+              }`}
+            >
+              <div className="flex items-center justify-between mb-2">
+                <KeyRound className="w-6 h-6 text-purple-600" />
+              </div>
+              <p className="text-xs font-medium text-slate-500">ណាត់មើលបន្ទប់</p>
+              <p className="text-2xl font-bold text-purple-600 mt-0.5">{viewingCount}</p>
+            </div>
+
+            {/* Closed */}
+            <div
+              onClick={() => setStatusFilter('closed')}
+              className={`col-span-2 lg:col-span-1 bg-white p-4 rounded-2xl border cursor-pointer transition shadow-xs order-5 ${
+                statusFilter === 'closed' ? 'border-emerald-500 ring-1 ring-emerald-500' : 'border-slate-200 hover:border-emerald-300'
+              }`}
+            >
+              <div className="flex items-center justify-between mb-2">
+                <Handshake className="w-6 h-6 text-emerald-600" />
+              </div>
+              <p className="text-xs font-medium text-slate-500">បិទការលក់បាន</p>
+              <p className="text-2xl font-bold text-emerald-600 mt-0.5">{closedCount}</p>
+            </div>
           </div>
 
-          <div style={{ overflowX: 'auto' }}>
-            <table style={{ width: '100%', borderCollapse: 'collapse', fontSize: 14 }}>
-              <thead>
-                <tr style={{ background: '#f8fafc', color: '#475569', textAlign: 'left' }}>
-                  <th style={{ padding: '12px 16px', fontWeight: 600 }}>អតិថិជន</th>
-                  <th style={{ padding: '12px 16px', fontWeight: 600 }}>ប្រភព</th>
-                  <th style={{ padding: '12px 16px', fontWeight: 600 }}>គម្រោង / Unit</th>
-                  <th style={{ padding: '12px 16px', fontWeight: 600 }}>ស្ថានភាព</th>
-                  <th style={{ padding: '12px 16px', fontWeight: 600 }}>Follow-up</th>
-                  <th style={{ padding: '12px 16px', fontWeight: 600 }}>កំណត់ចំណាំ</th>
-                  <th style={{ padding: '12px 16px', fontWeight: 600, textAlign: 'right' }}>
-                    សកម្មភាព
-                  </th>
-                </tr>
-              </thead>
-              <tbody>
-                {filteredLeads.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} style={{ padding: 32, textAlign: 'center', color: '#64748b' }}>
-                      មិនមានទិន្នន័យអតិថិជនតាមលក្ខខណ្ឌនេះទេ
-                    </td>
-                  </tr>
-                ) : (
-                  filteredLeads.map((lead) => {
-                    const meta = STATUS_META[lead.status] || STATUS_META.new;
-                    const isOverdue =
-                      !!today &&
-                      lead.next_follow_up &&
-                      lead.next_follow_up < today &&
-                      lead.status !== 'closed' &&
-                      lead.status !== 'lost';
-                    const isToday = !!today && lead.next_follow_up === today;
+          {/* ==================== SEARCH & FILTER PILLS ==================== */}
+          <div className="space-y-3">
+            <div className="flex gap-2">
+              <div className="relative flex-1">
+                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
+                <input
+                  type="text"
+                  value={searchQuery}
+                  onChange={(e) => setSearchQuery(e.target.value)}
+                  placeholder="ស្វែងរកឈ្មោះ លេខទូរស័ព្ទ គម្រោង ឬកំណត់ចំណាំ..."
+                  className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                />
+              </div>
+              <button className="p-2.5 rounded-xl bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 shrink-0">
+                <SlidersHorizontal className="w-5 h-5" />
+              </button>
+            </div>
 
-                    return (
-                      <tr key={lead.id} style={{ borderTop: '1px solid #f1f5f9' }}>
-                        <td style={{ padding: '14px 16px' }}>
-                          <div style={{ fontWeight: 600, color: '#0f172a' }}>{lead.name}</div>
-                          <div
-                            style={{
-                              display: 'flex',
-                              alignItems: 'center',
-                              gap: 8,
-                              fontSize: 12,
-                              color: '#64748b',
-                              marginTop: 4,
-                            }}
-                          >
-                            <a
-                              href={`tel:${lead.phone.replace(/\s+/g, '')}`}
-                              style={{ color: '#2563eb', textDecoration: 'none', fontWeight: 500 }}
-                            >
-                              {lead.phone}
-                            </a>
-                            <button
-                              type="button"
-                              onClick={() => handleCopyPhone(lead.phone)}
-                              style={{
-                                background: '#f1f5f9',
-                                border: 'none',
-                                borderRadius: 6,
-                                padding: '2px 6px',
-                                fontSize: 11,
-                                color: '#475569',
-                                cursor: 'pointer',
-                              }}
-                            >
-                              Copy
-                            </button>
+            <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
+              {[
+                { key: 'all', label: `ទាំងអស់ (${totalLeads})` },
+                { key: 'new', label: `ថ្មី (${newLeadsCount})` },
+                { key: 'contacted', label: `កំពុងទំនាក់ទំនង (${contactedCount})` },
+                { key: 'viewing', label: `ណាត់មើលបន្ទប់ (${viewingCount})` },
+                { key: 'closed', label: `បិទការលក់ (${closedCount})` },
+              ].map((tab) => (
+                <button
+                  key={tab.key}
+                  onClick={() => setStatusFilter(tab.key as 'all' | LeadStatus)}
+                  className={`px-4 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition cursor-pointer ${
+                    statusFilter === tab.key
+                      ? 'bg-blue-600 text-white shadow-xs'
+                      : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+          </div>
+
+          {/* ==================== LEADS LIST (MOBILE CARDS + DESKTOP TABLE) ==================== */}
+          <div>
+            <h3 className="text-base font-bold text-slate-900 mb-3">
+              បញ្ជីអតិថិជន{' '}
+              <span className="text-sm font-normal text-slate-500 ml-1">
+                {filteredLeads.length} នាក់
+              </span>
+            </h3>
+
+            {loading ? (
+              <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">
+                កំពុងទាញទិន្នន័យ...
+              </div>
+            ) : filteredLeads.length === 0 ? (
+              <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">
+                មិនមានទិន្នន័យអតិថិជនទេ។
+              </div>
+            ) : (
+              <>
+                {/* Mobile Card View */}
+                <div className="space-y-3 lg:hidden">
+                  {filteredLeads.map((lead) => (
+                    <div
+                      key={lead.id}
+                      className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-3"
+                    >
+                      <div className="flex items-start justify-between">
+                        <div className="flex items-center gap-3">
+                          <div className="w-11 h-11 rounded-full bg-blue-50 text-blue-700 flex items-center justify-center font-bold text-sm shrink-0">
+                            {lead.full_name?.slice(0, 2) || 'អ'}
                           </div>
-                        </td>
-                        <td style={{ padding: '14px 16px', color: '#334155' }}>{lead.source}</td>
-                        <td style={{ padding: '14px 16px', color: '#0f172a' }}>{lead.project}</td>
-                        <td style={{ padding: '14px 16px' }}>
-                          <select
-                            value={lead.status}
-                            onChange={(e) =>
-                              handleStatusChange(lead.id, e.target.value as LeadStatus)
-                            }
-                            style={{
-                              background: meta.bg,
-                              color: meta.color,
-                              border: `1px solid ${meta.border}`,
-                              borderRadius: 999,
-                              padding: '5px 10px',
-                              fontSize: 12,
-                              fontWeight: 600,
-                              cursor: 'pointer',
-                            }}
-                          >
-                            <option value="new">Lead ថ្មី</option>
-                            <option value="contacted">បានទាក់ទង</option>
-                            <option value="viewing">ណាត់មើលបន្ទប់</option>
-                            <option value="closed">បិទការលក់បាន</option>
-                            <option value="lost">បាត់បង់</option>
-                          </select>
-                        </td>
-                        <td style={{ padding: '14px 16px', fontSize: 13 }}>
-                          {lead.next_follow_up ? (
-                            <span
-                              style={{
-                                color: isOverdue ? '#b91c1c' : isToday ? '#b45309' : '#334155',
-                                fontWeight: isOverdue || isToday ? 600 : 400,
-                              }}
-                            >
-                              {lead.next_follow_up}
-                              {isOverdue ? ' (ហួសថ្ងៃ)' : isToday ? ' (ថ្ងៃនេះ)' : ''}
-                            </span>
-                          ) : (
-                            <span style={{ color: '#94a3b8' }}>-</span>
-                          )}
-                        </td>
-                        <td
-                          style={{
-                            padding: '14px 16px',
-                            color: '#475569',
-                            maxWidth: 220,
-                            whiteSpace: 'nowrap',
-                            overflow: 'hidden',
-                            textOverflow: 'ellipsis',
-                          }}
-                          title={lead.notes}
+                          <div>
+                            <p className="font-bold text-slate-900 text-sm">{lead.full_name}</p>
+                            <p className="text-xs text-slate-600">{lead.phone}</p>
+                            <p className="text-xs text-slate-500 mt-0.5">
+                              {lead.project_name || 'L Tower Condo'} - {lead.unit_code || 'Unit TBD'}
+                            </p>
+                          </div>
+                        </div>
+                        <div className="flex flex-col items-end gap-1">
+                          {getStatusBadge(lead.status)}
+                        </div>
+                      </div>
+
+                      <div className="flex items-center gap-4 pt-2 border-t border-slate-100 text-xs font-medium text-slate-600">
+                        <a
+                          href={`tel:${lead.phone}`}
+                          className="flex items-center gap-1.5 hover:text-blue-600"
                         >
-                          {lead.notes || '-'}
-                        </td>
-                        <td style={{ padding: '14px 16px', textAlign: 'right', whiteSpace: 'nowrap' }}>
-                          <button
-                            type="button"
-                            onClick={() => openEditForm(lead)}
-                            style={{
-                              background: '#f8fafc',
-                              color: '#334155',
-                              border: '1px solid #cbd5e1',
-                              borderRadius: 8,
-                              padding: '6px 10px',
-                              fontSize: 12,
-                              fontWeight: 600,
-                              cursor: 'pointer',
-                              marginRight: 6,
-                            }}
-                          >
-                            កែ
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => handleDeleteLead(lead)}
-                            style={{
-                              background: '#fef2f2',
-                              color: '#dc2626',
-                              border: '1px solid #fecaca',
-                              borderRadius: 8,
-                              padding: '6px 10px',
-                              fontSize: 12,
-                              fontWeight: 600,
-                              cursor: 'pointer',
-                            }}
-                          >
-                            លុប
-                          </button>
-                        </td>
+                          <Phone className="w-4 h-4" /> Call
+                        </a>
+                        <a
+                          href={`https://wa.me/${lead.phone.replace(/\D/g, '')}`}
+                          target="_blank"
+                          rel="noreferrer"
+                          className="flex items-center gap-1.5 hover:text-emerald-600"
+                        >
+                          <MessageCircle className="w-4 h-4" /> WhatsApp
+                        </a>
+                        <button className="flex items-center gap-1.5 hover:text-slate-900">
+                          <FileText className="w-4 h-4" /> Notes
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                {/* Desktop Table View */}
+                <div className="hidden lg:block bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
+                  <table className="w-full text-left border-collapse">
+                    <thead>
+                      <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-500">
+                        <th className="py-3.5 px-5">ឈ្មោះអតិថិជន</th>
+                        <th className="py-3.5 px-4">លេខទូរស័ព្ទ</th>
+                        <th className="py-3.5 px-4">គម្រោង & លេខបន្ទប់</th>
+                        <th className="py-3.5 px-4">ស្ថានភាព</th>
+                        <th className="py-3.5 px-5 text-right">សកម្មភាព</th>
                       </tr>
-                    );
-                  })
-                )}
-              </tbody>
-            </table>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-sm">
+                      {filteredLeads.map((lead) => (
+                        <tr key={lead.id} className="hover:bg-slate-50/70 transition">
+                          <td className="py-3.5 px-5">
+                            <div className="flex items-center gap-3">
+                              <div className="w-9 h-9 rounded-full bg-blue-50 text-blue-700 flex items-center justify-center font-bold text-xs shrink-0">
+                                {lead.full_name?.slice(0, 2) || 'អ'}
+                              </div>
+                              <span className="font-semibold text-slate-900">{lead.full_name}</span>
+                            </div>
+                          </td>
+                          <td className="py-3.5 px-4 text-slate-600">{lead.phone}</td>
+                          <td className="py-3.5 px-4 text-slate-600">
+                            {lead.project_name || 'L Tower Condo'} - {lead.unit_code || 'Unit TBD'}
+                          </td>
+                          <td className="py-3.5 px-4">{getStatusBadge(lead.status)}</td>
+                          <td className="py-3.5 px-5">
+                            <div className="flex items-center justify-end gap-2">
+                              <a
+                                href={`tel:${lead.phone}`}
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-100"
+                              >
+                                <Phone className="w-3.5 h-3.5" /> Call
+                              </a>
+                              <a
+                                href={`https://wa.me/${lead.phone.replace(/\D/g, '')}`}
+                                target="_blank"
+                                rel="noreferrer"
+                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-200"
+                              >
+                                <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
+                              </a>
+                              <button className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-100">
+                                <FileText className="w-3.5 h-3.5" /> Notes
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </>
+            )}
           </div>
         </div>
       </main>
+
+      {/* ==================== MOBILE BOTTOM NAVIGATION ==================== */}
+      <nav className="lg:hidden fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 px-2 py-2 flex items-center justify-around z-30">
+        <Link href="/sales" className="flex flex-col items-center gap-1 text-blue-600 text-[10px] font-medium">
+          <Home className="w-5 h-5" />
+          <span>ទំព័រដើម</span>
+        </Link>
+        <Link href="/units" className="flex flex-col items-center gap-1 text-slate-500 text-[10px]">
+          <Building2 className="w-5 h-5" />
+          <span>បញ្ជីបន្ទប់</span>
+        </Link>
+        <button
+          onClick={() => setStatusFilter('all')}
+          className="flex flex-col items-center gap-1 text-slate-500 text-[10px]"
+        >
+          <Users className="w-5 h-5" />
+          <span>អតិថិជន</span>
+        </button>
+        <button
+          onClick={() => setStatusFilter('viewing')}
+          className="flex flex-col items-center gap-1 text-slate-500 text-[10px]"
+        >
+          <Calendar className="w-5 h-5" />
+          <span>ការណាត់ជួប</span>
+        </button>
+        <Link href="/admin" className="flex flex-col items-center gap-1 text-slate-500 text-[10px]">
+          <UserCircle2 className="w-5 h-5" />
+          <span>គណនី</span>
+        </Link>
+      </nav>
+
+      {/* ==================== ADD LEAD MODAL ==================== */}
+      {showAddModal && (
+        <div className="fixed inset-0 bg-slate-900/50 flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl">
+            <h3 className="text-lg font-bold text-slate-900">បន្ថែមអតិថិជនថ្មី</h3>
+            <form onSubmit={handleAddLead} className="space-y-3">
+              <input
+                type="text"
+                required
+                placeholder="ឈ្មោះអតិថិជន *"
+                value={newName}
+                onChange={(e) => setNewName(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+              />
+              <input
+                type="tel"
+                required
+                placeholder="លេខទូរស័ព្ទ *"
+                value={newPhone}
+                onChange={(e) => setNewPhone(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+              />
+              <div className="grid grid-cols-2 gap-2.5">
+                <input
+                  type="text"
+                  placeholder="គម្រោង (ឧ. L Tower 3)"
+                  value={newProject}
+                  onChange={(e) => setNewProject(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                />
+                <input
+                  type="text"
+                  placeholder="លេខបន្ទប់ (ឧ. 12A-04)"
+                  value={newUnit}
+                  onChange={(e) => setNewUnit(e.target.value)}
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                />
+              </div>
+              <textarea
+                placeholder="កំណត់ចំណាំ..."
+                rows={3}
+                value={newNotes}
+                onChange={(e) => setNewNotes(e.target.value)}
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+              />
+              <div className="flex items-center justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setShowAddModal(false)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 text-sm font-medium text-slate-600 hover:bg-slate-50"
+                >
+                  បោះបង់
+                </button>
+                <button
+                  type="submit"
+                  className="px-5 py-2 rounded-xl bg-blue-600 text-white text-sm font-medium hover:bg-blue-700"
+                >
+                  រក្សាទុក
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
