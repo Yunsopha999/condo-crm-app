@@ -49,7 +49,6 @@ export default function SalesWorkspacePage() {
   const [statusFilter, setStatusFilter] = useState<'all' | LeadStatus>('all');
   const [showAddModal, setShowAddModal] = useState(false);
 
-  // Form state for adding a new lead
   const [newName, setNewName] = useState('');
   const [newPhone, setNewPhone] = useState('');
   const [newProject, setNewProject] = useState('');
@@ -108,7 +107,6 @@ export default function SalesWorkspacePage() {
     }
   };
 
-  // Statistics calculations
   const totalLeads = leads.length;
   const newLeadsCount = leads.filter((l) => l.status === 'new').length;
   const contactedCount = leads.filter((l) => l.status === 'contacted').length;
@@ -117,7 +115,6 @@ export default function SalesWorkspacePage() {
   const todayStr = new Date().toISOString().split('T')[0];
   const todayAppointments = leads.filter((l) => l.next_follow_up?.startsWith(todayStr)).length;
 
-  // Filtered leads
   const filteredLeads = leads.filter((lead) => {
     const matchesStatus = statusFilter === 'all' || lead.status === statusFilter;
     const q = searchQuery.toLowerCase();
@@ -133,7 +130,7 @@ export default function SalesWorkspacePage() {
   const getStatusBadge = (status: LeadStatus) => {
     switch (status) {
       case 'new':
-        return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-blue-100 text-blue-700">ថ្មី</span>;
+        return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-[#B8A390]/20 text-[#7A6858]">ថ្មី</span>;
       case 'contacted':
         return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-700">កំពុងទំនាក់ទំនង</span>;
       case 'viewing':
@@ -144,17 +141,21 @@ export default function SalesWorkspacePage() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-50 flex flex-col lg:flex-row font-sans text-slate-900">
+    <div className="min-h-screen bg-[#F8F7F5] flex flex-col lg:flex-row font-sans text-slate-900">
       {/* ==================== DESKTOP SIDEBAR ==================== */}
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-[#0B1528] text-white z-30">
-        {/* Logo */}
+        {/* Logo L Tower */}
         <div className="flex items-center gap-3 px-6 py-6 border-b border-slate-800/80">
-          <div className="p-2 rounded-lg bg-slate-800/80 text-white">
-            <Building2 className="w-6 h-6" />
-          </div>
+          <img
+            src="/ltower-logo.jpg"
+            alt="L Tower Loft Condo"
+            className="w-11 h-11 rounded-xl object-cover border border-[#B8A390]/40"
+          />
           <div>
-            <h1 className="font-bold tracking-wide text-base leading-none">CONDO CRM</h1>
-            <span className="inline-block mt-1.5 text-[10px] font-semibold tracking-wider px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
+            <h1 className="font-bold tracking-wide text-base leading-none text-white">
+              L TOWER CRM
+            </h1>
+            <span className="inline-block mt-1.5 text-[10px] font-semibold tracking-wider px-2 py-0.5 rounded bg-[#B8A390]/20 text-[#D8C7B7] border border-[#B8A390]/40">
               SALES WORKSPACE
             </span>
           </div>
@@ -164,7 +165,7 @@ export default function SalesWorkspacePage() {
         <nav className="flex-1 px-4 py-6 space-y-1.5">
           <Link
             href="/sales"
-            className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl bg-blue-600/20 text-blue-400 font-medium border-l-4 border-blue-500"
+            className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl bg-[#B8A390]/20 text-[#E5D7CA] font-medium border-l-4 border-[#B8A390]"
           >
             <Home className="w-5 h-5" />
             <span>ទំព័រដើម</span>
@@ -202,7 +203,7 @@ export default function SalesWorkspacePage() {
         {/* Bottom User Profile */}
         <div className="p-4 border-t border-slate-800/80 space-y-3">
           <div className="flex items-center gap-3 px-2">
-            <div className="w-9 h-9 rounded-full bg-slate-700 flex items-center justify-center font-bold text-sm text-white shrink-0">
+            <div className="w-9 h-9 rounded-full bg-[#B8A390] flex items-center justify-center font-bold text-sm text-white shrink-0">
               YS
             </div>
             <div className="overflow-hidden">
@@ -221,12 +222,16 @@ export default function SalesWorkspacePage() {
       </aside>
 
       {/* ==================== MOBILE TOP BAR ==================== */}
-      <header className="lg:hidden bg-[#0B1528] text-white px-4 py-3.5 flex items-center justify-between sticky top-0 z-30">
+      <header className="lg:hidden bg-[#0B1528] text-white px-4 py-3 flex items-center justify-between sticky top-0 z-30 border-b border-[#B8A390]/20">
         <div className="flex items-center gap-2.5">
-          <Building2 className="w-6 h-6 text-white" />
-          <span className="font-bold tracking-wide text-base">CONDO CRM</span>
-          <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-400 border border-emerald-500/30">
-            SALES WORKSPACE
+          <img
+            src="/ltower-logo.jpg"
+            alt="L Tower Loft Condo"
+            className="w-8 h-8 rounded-lg object-cover border border-[#B8A390]/40"
+          />
+          <span className="font-bold tracking-wide text-sm">L TOWER CRM</span>
+          <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-[#B8A390]/20 text-[#D8C7B7] border border-[#B8A390]/40">
+            SALES
           </span>
         </div>
       </header>
@@ -239,14 +244,14 @@ export default function SalesWorkspacePage() {
             <div>
               <h2 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
                 សួស្តី, យុន សុផា
-                <BadgeCheck className="w-6 h-6 text-blue-600 fill-blue-50" />
+                <BadgeCheck className="w-6 h-6 text-[#B8A390]" />
               </h2>
               <p className="text-sm text-slate-500 mt-0.5">{userEmail}</p>
             </div>
             <div className="flex items-center gap-3">
               <button
                 onClick={() => setShowAddModal(true)}
-                className="inline-flex items-center gap-2 bg-blue-600 hover:bg-blue-700 text-white px-5 py-2.5 rounded-xl font-medium text-sm shadow-sm transition cursor-pointer"
+                className="inline-flex items-center gap-2 bg-[#B8A390] hover:bg-[#A28C78] text-white px-5 py-2.5 rounded-xl font-medium text-sm shadow-sm transition cursor-pointer"
               >
                 <Plus className="w-4 h-4" />
                 <span>បន្ថែមអតិថិជនថ្មី</span>
@@ -260,13 +265,13 @@ export default function SalesWorkspacePage() {
           {/* Mobile Greeting & Quick Actions */}
           <div className="lg:hidden space-y-4">
             <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-full bg-slate-200 flex items-center justify-center font-bold text-slate-700 text-base shrink-0">
+              <div className="w-12 h-12 rounded-full bg-[#B8A390] flex items-center justify-center font-bold text-white text-base shrink-0">
                 YS
               </div>
               <div>
                 <h2 className="text-lg font-bold text-slate-900 flex items-center gap-1.5">
                   សួស្តី, យុន សុផា
-                  <BadgeCheck className="w-5 h-5 text-blue-600 fill-blue-50" />
+                  <BadgeCheck className="w-5 h-5 text-[#B8A390]" />
                 </h2>
                 <p className="text-xs text-slate-500">គណនី៖ {userEmail}</p>
               </div>
@@ -277,19 +282,19 @@ export default function SalesWorkspacePage() {
                 href="/units"
                 className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-white border border-slate-200 text-sm font-medium text-slate-800 shadow-xs"
               >
-                <Building2 className="w-4 h-4 text-slate-500" />
+                <Building2 className="w-4 h-4 text-[#B8A390]" />
                 Units Inventory
               </Link>
               <Link
                 href="/admin"
                 className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-white border border-slate-200 text-sm font-medium text-slate-800 shadow-xs"
               >
-                <LayoutDashboard className="w-4 h-4 text-slate-500" />
+                <LayoutDashboard className="w-4 h-4 text-[#B8A390]" />
                 Admin Dashboard
               </Link>
               <button
                 onClick={() => setShowAddModal(true)}
-                className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-blue-600 text-white text-sm font-medium shadow-xs"
+                className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-[#B8A390] hover:bg-[#A28C78] text-white text-sm font-medium shadow-xs"
               >
                 <Plus className="w-4 h-4" />
                 បន្ថែមអតិថិជនថ្មី
@@ -306,27 +311,25 @@ export default function SalesWorkspacePage() {
 
           {/* ==================== STATS CARDS ==================== */}
           <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 lg:gap-4">
-            {/* Total Leads */}
             <div
               onClick={() => setStatusFilter('all')}
               className={`bg-white p-4 rounded-2xl border-2 cursor-pointer transition shadow-xs ${
-                statusFilter === 'all' ? 'border-blue-500' : 'border-slate-200 hover:border-blue-300'
+                statusFilter === 'all' ? 'border-[#B8A390]' : 'border-slate-200 hover:border-[#B8A390]/60'
               }`}
             >
               <div className="flex items-center justify-between mb-2">
-                <Users className="w-6 h-6 text-blue-600" />
-                <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-blue-50 text-blue-600">
+                <Users className="w-6 h-6 text-[#B8A390]" />
+                <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#B8A390]/15 text-[#7A6858]">
                   សរុប
                 </span>
               </div>
               <p className="text-xs font-medium text-slate-500">Leads សរុប</p>
               <p className="text-2xl font-bold text-slate-900 mt-0.5">{totalLeads}</p>
               <div className="w-full bg-slate-100 h-1.5 rounded-full mt-2.5 overflow-hidden">
-                <div className="bg-blue-600 h-full rounded-full w-2/3"></div>
+                <div className="bg-[#B8A390] h-full rounded-full w-2/3"></div>
               </div>
             </div>
 
-            {/* Today Appointments (Mobile order 2, Desktop order 3) */}
             <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs order-2 lg:order-3">
               <div className="flex items-center justify-between mb-2">
                 <Clock className="w-6 h-6 text-amber-500" />
@@ -335,24 +338,22 @@ export default function SalesWorkspacePage() {
               <p className="text-2xl font-bold text-amber-500 mt-0.5">{todayAppointments}</p>
             </div>
 
-            {/* New Leads (Mobile order 3, Desktop order 2) */}
             <div
               onClick={() => setStatusFilter('new')}
               className={`bg-white p-4 rounded-2xl border cursor-pointer transition shadow-xs order-3 lg:order-2 ${
-                statusFilter === 'new' ? 'border-blue-500 ring-1 ring-blue-500' : 'border-slate-200 hover:border-blue-300'
+                statusFilter === 'new' ? 'border-[#B8A390] ring-1 ring-[#B8A390]' : 'border-slate-200 hover:border-[#B8A390]/60'
               }`}
             >
               <div className="flex items-center justify-between mb-2">
-                <Sparkles className="w-6 h-6 text-blue-600" />
-                <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-blue-50 text-blue-600">
+                <Sparkles className="w-6 h-6 text-[#B8A390]" />
+                <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#B8A390]/15 text-[#7A6858]">
                   ទើបចូល
                 </span>
               </div>
               <p className="text-xs font-medium text-slate-500">Lead ថ្មី</p>
-              <p className="text-2xl font-bold text-blue-600 mt-0.5">{newLeadsCount}</p>
+              <p className="text-2xl font-bold text-[#7A6858] mt-0.5">{newLeadsCount}</p>
             </div>
 
-            {/* Viewing */}
             <div
               onClick={() => setStatusFilter('viewing')}
               className={`bg-white p-4 rounded-2xl border cursor-pointer transition shadow-xs order-4 ${
@@ -366,7 +367,6 @@ export default function SalesWorkspacePage() {
               <p className="text-2xl font-bold text-purple-600 mt-0.5">{viewingCount}</p>
             </div>
 
-            {/* Closed */}
             <div
               onClick={() => setStatusFilter('closed')}
               className={`col-span-2 lg:col-span-1 bg-white p-4 rounded-2xl border cursor-pointer transition shadow-xs order-5 ${
@@ -391,7 +391,7 @@ export default function SalesWorkspacePage() {
                   value={searchQuery}
                   onChange={(e) => setSearchQuery(e.target.value)}
                   placeholder="ស្វែងរកឈ្មោះ លេខទូរស័ព្ទ គម្រោង ឬកំណត់ចំណាំ..."
-                  className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-blue-500"
+                  className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#B8A390]"
                 />
               </div>
               <button className="p-2.5 rounded-xl bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 shrink-0">
@@ -412,7 +412,7 @@ export default function SalesWorkspacePage() {
                   onClick={() => setStatusFilter(tab.key as 'all' | LeadStatus)}
                   className={`px-4 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition cursor-pointer ${
                     statusFilter === tab.key
-                      ? 'bg-blue-600 text-white shadow-xs'
+                      ? 'bg-[#B8A390] text-white shadow-xs'
                       : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
                   }`}
                 >
@@ -422,7 +422,7 @@ export default function SalesWorkspacePage() {
             </div>
           </div>
 
-          {/* ==================== LEADS LIST (MOBILE CARDS + DESKTOP TABLE) ==================== */}
+          {/* ==================== LEADS LIST ==================== */}
           <div>
             <h3 className="text-base font-bold text-slate-900 mb-3">
               បញ្ជីអតិថិជន{' '}
@@ -441,7 +441,6 @@ export default function SalesWorkspacePage() {
               </div>
             ) : (
               <>
-                {/* Mobile Card View */}
                 <div className="space-y-3 lg:hidden">
                   {filteredLeads.map((lead) => (
                     <div
@@ -450,7 +449,7 @@ export default function SalesWorkspacePage() {
                     >
                       <div className="flex items-start justify-between">
                         <div className="flex items-center gap-3">
-                          <div className="w-11 h-11 rounded-full bg-blue-50 text-blue-700 flex items-center justify-center font-bold text-sm shrink-0">
+                          <div className="w-11 h-11 rounded-full bg-[#B8A390]/15 text-[#7A6858] flex items-center justify-center font-bold text-sm shrink-0">
                             {lead.full_name?.slice(0, 2) || 'អ'}
                           </div>
                           <div>
@@ -467,10 +466,7 @@ export default function SalesWorkspacePage() {
                       </div>
 
                       <div className="flex items-center gap-4 pt-2 border-t border-slate-100 text-xs font-medium text-slate-600">
-                        <a
-                          href={`tel:${lead.phone}`}
-                          className="flex items-center gap-1.5 hover:text-blue-600"
-                        >
+                        <a href={`tel:${lead.phone}`} className="flex items-center gap-1.5 hover:text-[#7A6858]">
                           <Phone className="w-4 h-4" /> Call
                         </a>
                         <a
@@ -489,7 +485,6 @@ export default function SalesWorkspacePage() {
                   ))}
                 </div>
 
-                {/* Desktop Table View */}
                 <div className="hidden lg:block bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
                   <table className="w-full text-left border-collapse">
                     <thead>
@@ -506,7 +501,7 @@ export default function SalesWorkspacePage() {
                         <tr key={lead.id} className="hover:bg-slate-50/70 transition">
                           <td className="py-3.5 px-5">
                             <div className="flex items-center gap-3">
-                              <div className="w-9 h-9 rounded-full bg-blue-50 text-blue-700 flex items-center justify-center font-bold text-xs shrink-0">
+                              <div className="w-9 h-9 rounded-full bg-[#B8A390]/15 text-[#7A6858] flex items-center justify-center font-bold text-xs shrink-0">
                                 {lead.full_name?.slice(0, 2) || 'អ'}
                               </div>
                               <span className="font-semibold text-slate-900">{lead.full_name}</span>
@@ -551,7 +546,7 @@ export default function SalesWorkspacePage() {
 
       {/* ==================== MOBILE BOTTOM NAVIGATION ==================== */}
       <nav className="lg:hidden fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 px-2 py-2 flex items-center justify-around z-30">
-        <Link href="/sales" className="flex flex-col items-center gap-1 text-blue-600 text-[10px] font-medium">
+        <Link href="/sales" className="flex flex-col items-center gap-1 text-[#B8A390] text-[10px] font-medium">
           <Home className="w-5 h-5" />
           <span>ទំព័រដើម</span>
         </Link>
@@ -591,7 +586,7 @@ export default function SalesWorkspacePage() {
                 placeholder="ឈ្មោះអតិថិជន *"
                 value={newName}
                 onChange={(e) => setNewName(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-[#B8A390] outline-none"
               />
               <input
                 type="tel"
@@ -599,7 +594,7 @@ export default function SalesWorkspacePage() {
                 placeholder="លេខទូរស័ព្ទ *"
                 value={newPhone}
                 onChange={(e) => setNewPhone(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-[#B8A390] outline-none"
               />
               <div className="grid grid-cols-2 gap-2.5">
                 <input
@@ -607,14 +602,14 @@ export default function SalesWorkspacePage() {
                   placeholder="គម្រោង (ឧ. L Tower 3)"
                   value={newProject}
                   onChange={(e) => setNewProject(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-[#B8A390] outline-none"
                 />
                 <input
                   type="text"
                   placeholder="លេខបន្ទប់ (ឧ. 12A-04)"
                   value={newUnit}
                   onChange={(e) => setNewUnit(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-[#B8A390] outline-none"
                 />
               </div>
               <textarea
@@ -622,7 +617,7 @@ export default function SalesWorkspacePage() {
                 rows={3}
                 value={newNotes}
                 onChange={(e) => setNewNotes(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-blue-500 outline-none"
+                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-[#B8A390] outline-none"
               />
               <div className="flex items-center justify-end gap-2 pt-2">
                 <button
@@ -634,7 +629,7 @@ export default function SalesWorkspacePage() {
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-blue-600 text-white text-sm font-medium hover:bg-blue-700"
+                  className="px-5 py-2 rounded-xl bg-[#B8A390] text-white text-sm font-medium hover:bg-[#A28C78]"
                 >
                   រក្សាទុក
                 </button>
