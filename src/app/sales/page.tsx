@@ -48,6 +48,7 @@ export default function SalesWorkspacePage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | LeadStatus>('all');
   const [showAddModal, setShowAddModal] = useState(false);
+  const [todayStr, setTodayStr] = useState('');
 
   const [newName, setNewName] = useState('');
   const [newPhone, setNewPhone] = useState('');
@@ -56,6 +57,8 @@ export default function SalesWorkspacePage() {
   const [newNotes, setNewNotes] = useState('');
 
   useEffect(() => {
+    setTodayStr(new Date().toISOString().split('T')[0]);
+
     async function loadData() {
       const { data: { user } } = await supabase.auth.getUser();
       if (user?.email) setUserEmail(user.email);
@@ -112,8 +115,9 @@ export default function SalesWorkspacePage() {
   const contactedCount = leads.filter((l) => l.status === 'contacted').length;
   const viewingCount = leads.filter((l) => l.status === 'viewing').length;
   const closedCount = leads.filter((l) => l.status === 'closed').length;
-  const todayStr = new Date().toISOString().split('T')[0];
-  const todayAppointments = leads.filter((l) => l.next_follow_up?.startsWith(todayStr)).length;
+  const todayAppointments = todayStr
+    ? leads.filter((l) => l.next_follow_up?.startsWith(todayStr)).length
+    : 0;
 
   const filteredLeads = leads.filter((lead) => {
     const matchesStatus = statusFilter === 'all' || lead.status === statusFilter;
