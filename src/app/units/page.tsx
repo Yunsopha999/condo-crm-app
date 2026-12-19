@@ -93,7 +93,7 @@ export default function UnitsInventoryPage() {
       <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-[#0B1528] text-white z-30">
         <div className="flex items-center gap-3 px-6 py-6 border-b border-slate-800/80">
           <img
-            src="/logo.png"
+            src="/ltower-logo.jpg"
             alt="L Tower Loft Condo"
             className="w-11 h-11 rounded-xl object-cover border border-[#B8A390]/40"
           />
@@ -155,7 +155,7 @@ export default function UnitsInventoryPage() {
       <header className="lg:hidden bg-[#0B1528] text-white px-4 py-3 flex items-center justify-between sticky top-0 z-30 border-b border-[#B8A390]/20">
         <div className="flex items-center gap-2.5">
           <img
-            src="/logo.png"
+            src="/ltower-logo.jpg"
             alt="L Tower Loft Condo"
             className="w-8 h-8 rounded-lg object-cover border border-[#B8A390]/40"
           />
