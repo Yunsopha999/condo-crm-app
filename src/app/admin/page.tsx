@@ -4,6 +4,7 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
+import { CreateSalesForm } from '@/components/CreateSalesForm';
 import {
   Building2,
   Home,
@@ -21,7 +22,9 @@ import {
   Trash2,
   Download,
   UserCheck,
+  UserPlus,
   Globe,
+  X,
 } from 'lucide-react';
 
 type LeadStatus = 'new' | 'contacted' | 'viewing' | 'closed';
@@ -40,30 +43,43 @@ interface Lead {
   created_at?: string;
 }
 
+interface SalesUser {
+  id: string;
+  full_name?: string;
+  email: string;
+  role: string;
+}
+
 export default function AdminDashboardPage() {
   const router = useRouter();
   const [userEmail, setUserEmail] = useState('yunsopha299@gmail.com');
   const [leads, setLeads] = useState<Lead[]>([]);
+  const [salesList, setSalesList] = useState<SalesUser[]>([]);
   const [loading, setLoading] = useState(true);
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState<'all' | 'unassigned' | LeadStatus>('all');
+  const [showCreateSales, setShowCreateSales] = useState(false);
+
+  const loadAllData = async () => {
+    const { data: { user } } = await supabase.auth.getUser();
+    if (user?.email) setUserEmail(user.email);
+
+    const [leadsRes, salesRes] = await Promise.all([
+      supabase.from('leads').select('*').order('created_at', { ascending: false }),
+      supabase.from('profiles').select('*').eq('role', 'sales'),
+    ]);
+
+    if (!leadsRes.error && leadsRes.data) {
+      setLeads(leadsRes.data as Lead[]);
+    }
+    if (!salesRes.error && salesRes.data) {
+      setSalesList(salesRes.data as SalesUser[]);
+    }
+    setLoading(false);
+  };
 
   useEffect(() => {
-    async function loadData() {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (user?.email) setUserEmail(user.email);
-
-      const { data, error } = await supabase
-        .from('leads')
-        .select('*')
-        .order('created_at', { ascending: false });
-
-      if (!error && data) {
-        setLeads(data as Lead[]);
-      }
-      setLoading(false);
-    }
-    loadData();
+    loadAllData();
   }, []);
 
   const handleLogout = async () => {
@@ -76,6 +92,22 @@ export default function AdminDashboardPage() {
     const { error } = await supabase.from('leads').delete().eq('id', id);
     if (!error) {
       setLeads((prev) => prev.filter((l) => l.id !== id));
+    }
+  };
+
+  const handleAssignLead = async (leadId: string, salesName: string) => {
+    const value = salesName || null;
+    const { error } = await supabase
+      .from('leads')
+      .update({ assigned_to: value })
+      .eq('id', leadId);
+
+    if (!error) {
+      setLeads((prev) =>
+        prev.map((l) => (l.id === leadId ? { ...l, assigned_to: salesName } : l))
+      );
+    } else {
+      alert('មានបញ្ហាក្នុងការចាត់ចែង Lead៖ ' + error.message);
     }
   };
 
@@ -258,7 +290,14 @@ export default function AdminDashboardPage() {
                 របាយការណ៍លក់សរុប និងគ្រប់គ្រង Leads ទាំងអស់
               </p>
             </div>
-            <div className="flex items-center gap-2.5">
+            <div className="flex flex-wrap items-center gap-2.5">
+              <button
+                onClick={() => setShowCreateSales(!showCreateSales)}
+                className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#0B1528] hover:bg-slate-800 text-white text-sm font-medium shadow-xs transition cursor-pointer"
+              >
+                {showCreateSales ? <X className="w-4 h-4" /> : <UserPlus className="w-4 h-4" />}
+                <span>{showCreateSales ? 'បិទ Form' : 'បង្កើតគណនី Sales'}</span>
+              </button>
               <button
                 onClick={handleExportCSV}
                 className="inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-[#B8A390] hover:bg-[#A28C78] text-white text-sm font-medium shadow-xs transition cursor-pointer"
@@ -271,6 +310,13 @@ export default function AdminDashboardPage() {
               </button>
             </div>
           </div>
+
+          {/* Create Sales Form */}
+          {showCreateSales && (
+            <div className="pt-1">
+              <CreateSalesForm />
+            </div>
+          )}
 
           {/* Stats Cards */}
           <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 lg:gap-4">
@@ -325,6 +371,35 @@ export default function AdminDashboardPage() {
               <p className="text-2xl font-bold text-emerald-600 mt-0.5">{closedLeads}</p>
             </div>
           </div>
+
+          {/* Sales Team List */}
+          {salesList.length > 0 && (
+            <div className="bg-white rounded-2xl border border-slate-200 p-4 shadow-xs">
+              <div className="flex items-center justify-between mb-3">
+                <h3 className="font-bold text-sm text-slate-900">
+                  បុគ្គលិកលក់ (Sales Team) — {salesList.length} នាក់
+                </h3>
+                <button
+                  onClick={loadAllData}
+                  className="text-xs text-[#7A6858] hover:underline cursor-pointer"
+                >
+                  Refresh
+                </button>
+              </div>
+              <div className="flex flex-wrap gap-2">
+                {salesList.map((s) => (
+                  <div
+                    key={s.id}
+                    className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs"
+                  >
+                    <span className="w-2 h-2 rounded-full bg-emerald-500" />
+                    <span className="font-semibold text-slate-800">{s.full_name || s.email}</span>
+                    <span className="text-slate-400">({s.email})</span>
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
 
           {/* Search & Status Filter Pills */}
           <div className="space-y-3">
@@ -407,15 +482,25 @@ export default function AdminDashboardPage() {
                           </span>
                         </td>
                         <td className="py-3.5 px-4 whitespace-nowrap">
-                          {lead.assigned_to ? (
-                            <span className="text-xs font-medium text-slate-700 bg-slate-100 px-2.5 py-1 rounded-lg">
-                              {lead.assigned_to}
-                            </span>
-                          ) : (
-                            <span className="text-xs font-medium text-amber-600 bg-amber-50 px-2.5 py-1 rounded-lg">
-                              មិនទាន់ចាត់ចែង
-                            </span>
-                          )}
+                          <select
+                            value={lead.assigned_to || ''}
+                            onChange={(e) => handleAssignLead(lead.id, e.target.value)}
+                            className={`text-xs font-medium px-2.5 py-1.5 rounded-lg border outline-none cursor-pointer ${
+                              lead.assigned_to
+                                ? 'bg-slate-50 border-slate-200 text-slate-700'
+                                : 'bg-amber-50 border-amber-200 text-amber-700'
+                            }`}
+                          >
+                            <option value="">-- មិនទាន់ចាត់ចែង --</option>
+                            {salesList.map((s) => {
+                              const label = s.full_name || s.email;
+                              return (
+                                <option key={s.id} value={label}>
+                                  {label}
+                                </option>
+                              );
+                            })}
+                          </select>
                         </td>
                         <td className="py-3.5 px-4 whitespace-nowrap">
                           {getStatusBadge(lead.status)}
