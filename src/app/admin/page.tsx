@@ -4,7 +4,7 @@ import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { supabase } from '@/lib/supabase';
-import { CreateSalesForm } from '@/components/CreateSalesForm';
+import { CreateSalesForm } from '../../components/CreateSalesForm';
 import {
   Building2,
   Home,

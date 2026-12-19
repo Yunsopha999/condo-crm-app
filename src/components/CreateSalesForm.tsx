@@ -1,4 +1,3 @@
-cat << 'EOF' > src/components/CreateSalesForm.tsx
 'use client';
 
 import { useState } from 'react';
@@ -149,5 +148,3 @@ export function CreateSalesForm() {
     </div>
   );
 }
-EOF
-npm run build
