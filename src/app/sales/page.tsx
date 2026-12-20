@@ -1,5 +1,5 @@
 'use client';
-
+import { useAuth } from '../../components/AuthProvider';
 import React, { useEffect, useState } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
