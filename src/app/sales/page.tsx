@@ -136,7 +136,7 @@ export default function SalesWorkspacePage() {
       // Load ALL Leads (bypasses Supabase 1,000-row limit)
       const leadsData =
         role !== 'admin'
-          ? await fetchAllLeads(supabase, user.id)
+          ? await fetchAllLeads(supabase)
           : await fetchAllLeads(supabase);
       setLeads(leadsData || []);
       setCurrentPage(1);
