@@ -321,6 +321,14 @@ export default function SalesWorkspacePage() {
     }
     setLeads((prev) => prev.map((l) => (l.id === leadId ? { ...l, status: newStatus } : l)));
     flashNotice('✅ បានផ្លាស់ប្តូរស្ថានភាពរួចរាល់!');
+    const updatedLead = leads.find((l) => l.id === leadId);
+    fetch('/api/telegram/notify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: `🔄 <b>Sales Update ស្ថានភាពភ្ញៀវ</b>\n👤 ភ្ញៀវ: ${updatedLead?.name || 'N/A'}\n📞 លេខ: ${updatedLead?.phone || 'N/A'}\n📌 ស្ថានភាពថ្មី: <b>${newStatus}</b>`,
+      }),
+    }).catch(() => {});
   };
 
   const handleQuickReassign = async (leadId: string, newAssigneeId: string) => {
@@ -331,6 +339,15 @@ export default function SalesWorkspacePage() {
       return;
     }
     setLeads((prev) => prev.map((l) => (l.id === leadId ? { ...l, assigned_to: val } : l)));
+    const reassignedLead = leads.find((l) => l.id === leadId);
+    const assignee = profiles.find((pr) => pr.id === val);
+    fetch('/api/telegram/notify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: `📢 <b>មាន Lead ត្រូវបានផ្ទេរ/បែងចែក!</b>\n👤 ភ្ញៀវ: ${reassignedLead?.name || 'N/A'}\n📞 លេខ: ${reassignedLead?.phone || 'N/A'}\n🧑‍💼 Sales: <b>${assignee?.full_name || assignee?.email || 'Unassigned'}</b>`,
+      }),
+    }).catch(() => {});
     flashNotice('✅ បានផ្ទេរ Lead ទៅ Sales ថ្មីរួចរាល់!');
   };
 
