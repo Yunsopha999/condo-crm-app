@@ -1,641 +1,1134 @@
 'use client';
-import { useAuth } from '../../components/AuthProvider';
-import React, { useEffect, useState } from 'react';
-import Link from 'next/link';
-import { useRouter } from 'next/navigation';
-import { supabase } from '@/lib/supabase';
-import {
-  Building2,
-  Home,
-  Users,
-  Calendar,
-  LayoutDashboard,
-  LogOut,
-  Plus,
-  Search,
-  SlidersHorizontal,
-  Phone,
-  MessageCircle,
-  FileText,
-  Sparkles,
-  Clock,
-  KeyRound,
-  Handshake,
-  BadgeCheck,
-  UserCircle2,
-  Bell,
-} from 'lucide-react';
 
-type LeadStatus = 'new' | 'contacted' | 'viewing' | 'closed';
+import React, { useEffect, useMemo, useState } from 'react';
+import Link from 'next/link';
+import { supabase } from '../../lib/supabase';
+import { fetchAllLeads } from '../../lib/fetchAllLeads';
 
 interface Lead {
   id: string;
-  full_name: string;
-  phone: string;
-  project_name?: string;
-  unit_code?: string;
-  status: LeadStatus;
-  notes?: string;
-  created_at: string;
-  next_follow_up?: string;
+  name?: string | null;
+  phone?: string | null;
+  project?: string | null;
+  status?: string | null; // new | contacting | viewing | closed | lost
+  notes?: string | null;
+  assigned_to?: string | null;
+  follow_up_date?: string | null;
+  created_at?: string;
 }
 
+interface Profile {
+  id: string;
+  full_name?: string | null;
+  email?: string | null;
+  role?: string | null;
+}
+
+interface UnitLite {
+  id: string;
+  project?: string | null;
+  status?: string | null;
+}
+
+const PROJECT_OPTIONS = ['L Tower 1', 'L Tower 2', 'L Tower 3'];
+const TABLE_PAGE_SIZE = 100;
+
+const STATUS_OPTIONS = [
+  { value: 'new', label: 'ថ្មី (New)', badge: 'bg-amber-50 text-amber-700 border-amber-200' },
+  { value: 'contacting', label: 'កំពុងទំនាក់ទំនង', badge: 'bg-sky-50 text-sky-700 border-sky-200' },
+  { value: 'viewing', label: 'ណាត់មើលបន្ទប់', badge: 'bg-purple-50 text-purple-700 border-purple-200' },
+  { value: 'closed', label: 'បិទការលក់', badge: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  { value: 'lost', label: 'បាត់បង់ / មិនចាប់អារម្មណ៍', badge: 'bg-slate-100 text-slate-600 border-slate-200' },
+];
+
+const getInitials = (name?: string | null, email?: string | null) => {
+  const source = (name || email || 'U').trim();
+  const parts = source.split(/\s+/);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return source.slice(0, 2).toUpperCase();
+};
+
+const formatPhoneLink = (phone?: string | null) => (phone || '').replace(/[^\d+]/g, '');
+
+const statusMeta = (status?: string | null) => {
+  const s = (status || 'new').toLowerCase();
+  return STATUS_OPTIONS.find((o) => o.value === s) || STATUS_OPTIONS[0];
+};
+
 export default function SalesWorkspacePage() {
-  const router = useRouter();
-  const [userEmail, setUserEmail] = useState('yunsopha299@gmail.com');
+  // Navigation Tab inside /sales
+  const [activeTab, setActiveTab] = useState<'overview' | 'leads' | 'appointments'>('overview');
+
+  // User state
+  const [userId, setUserId] = useState('');
+  const [userName, setUserName] = useState('');
+  const [userEmail, setUserEmail] = useState('');
+  const [userRole, setUserRole] = useState('sales');
+
+  // Data state
   const [leads, setLeads] = useState<Lead[]>([]);
+  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [units, setUnits] = useState<UnitLite[]>([]);
   const [loading, setLoading] = useState(true);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
+
+  // Admin Team Switcher
+  const [selectedRepId, setSelectedRepId] = useState<string>('all'); // 'all' | 'unassigned' | profile.id
+
+  // Filters & Pagination
   const [searchQuery, setSearchQuery] = useState('');
-  const [statusFilter, setStatusFilter] = useState<'all' | LeadStatus>('all');
-  const [showAddModal, setShowAddModal] = useState(false);
-  const [todayStr, setTodayStr] = useState('');
+  const [statusFilter, setStatusFilter] = useState('all');
+  const [projectFilter, setProjectFilter] = useState('all');
+  const [currentPage, setCurrentPage] = useState(1);
 
-  const [newName, setNewName] = useState('');
-  const [newPhone, setNewPhone] = useState('');
-  const [newProject, setNewProject] = useState('');
-  const [newUnit, setNewUnit] = useState('');
-  const [newNotes, setNewNotes] = useState('');
+  // Add / Edit Lead Modal
+  const [showModal, setShowModal] = useState(false);
+  const [editingLead, setEditingLead] = useState<Lead | null>(null);
+  const [formName, setFormName] = useState('');
+  const [formPhone, setFormPhone] = useState('');
+  const [formProject, setFormProject] = useState('L Tower 1');
+  const [formStatus, setFormStatus] = useState('new');
+  const [formAssignee, setFormAssignee] = useState('');
+  const [formNotes, setFormNotes] = useState('');
+  const [saving, setSaving] = useState(false);
 
-  useEffect(() => {
-    setTodayStr(new Date().toISOString().split('T')[0]);
+  const isAdmin = userRole === 'admin';
 
-    async function loadData() {
-      const { data: { user } } = await supabase.auth.getUser();
-      if (user?.email) setUserEmail(user.email);
+  const flashNotice = (msg: string) => {
+    setNoticeMsg(msg);
+    setTimeout(() => setNoticeMsg(null), 3500);
+  };
 
-      const { data, error } = await supabase
-        .from('leads')
-        .select('*')
-        .order('created_at', { ascending: false });
+  const loadData = async () => {
+    setLoading(true);
+    setErrorMsg(null);
+    try {
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
 
-      if (!error && data) {
-        setLeads(data as Lead[]);
+      if (!user) {
+        window.location.href = '/login';
+        return;
       }
+
+      setUserId(user.id);
+      setUserEmail(user.email || '');
+
+      const { data: profile } = await supabase
+        .from('profiles')
+        .select('full_name, role')
+        .eq('id', user.id)
+        .single();
+
+      const emailPrefix = (user.email || '').split('@')[0];
+      const displayName =
+        profile?.full_name?.trim() ||
+        user.user_metadata?.full_name?.trim() ||
+        emailPrefix ||
+        'User';
+      const role = (profile?.role || user.user_metadata?.role || 'sales').toLowerCase();
+
+      setUserName(displayName);
+      setUserRole(role);
+
+      // Load ALL Leads (bypasses Supabase 1,000-row limit)
+      const leadsData =
+        role !== 'admin'
+          ? await fetchAllLeads(supabase, user.id)
+          : await fetchAllLeads(supabase);
+      setLeads(leadsData || []);
+      setCurrentPage(1);
+
+      // If Admin, load all profiles for Sales Rep Switcher & Quick Reassign
+      if (role === 'admin') {
+        const { data: profilesData } = await supabase
+          .from('profiles')
+          .select('id, full_name, email, role')
+          .order('full_name', { ascending: true });
+        setProfiles(profilesData || []);
+      }
+
+      // Load Units Snapshot
+      const { data: unitsData } = await supabase.from('units').select('id, project, status');
+      setUnits(unitsData || []);
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'មានបញ្ហាក្នុងការទាញទិន្នន័យ');
+    } finally {
       setLoading(false);
     }
+  };
+
+  useEffect(() => {
     loadData();
   }, []);
 
-  const handleLogout = async () => {
-    await supabase.auth.signOut();
-    router.push('/login');
+  // Reset to page 1 when filters or rep switcher change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery, statusFilter, projectFilter, selectedRepId]);
+
+  // Sales team list for Admin
+  const salesTeam = useMemo(() => {
+    const onlySales = profiles.filter((p) => (p.role || 'sales').toLowerCase() === 'sales');
+    return onlySales.length > 0 ? onlySales : profiles;
+  }, [profiles]);
+
+  const getRepName = (repId?: string | null) => {
+    if (!repId) return 'មិនទាន់ចែក (Unassigned)';
+    const rep = profiles.find((p) => p.id === repId);
+    return rep?.full_name || rep?.email?.split('@')[0] || 'Sales';
   };
 
-  const handleAddLead = async (e: React.FormEvent) => {
+  // Scope leads based on Admin's Sales Rep Switcher
+  const scopedLeads = useMemo(() => {
+    if (!isAdmin || selectedRepId === 'all') return leads;
+    if (selectedRepId === 'unassigned') return leads.filter((l) => !l.assigned_to);
+    return leads.filter((l) => l.assigned_to === selectedRepId);
+  }, [leads, isAdmin, selectedRepId]);
+
+  // KPIs
+  const kpi = useMemo(() => {
+    const total = scopedLeads.length;
+    const newCount = scopedLeads.filter((l) => (l.status || 'new').toLowerCase() === 'new').length;
+    const contacting = scopedLeads.filter((l) => (l.status || '').toLowerCase() === 'contacting').length;
+    const viewing = scopedLeads.filter((l) => (l.status || '').toLowerCase() === 'viewing').length;
+    const closed = scopedLeads.filter((l) => (l.status || '').toLowerCase() === 'closed').length;
+    return { total, newCount, contacting, viewing, closed };
+  }, [scopedLeads]);
+
+  // Quick Units Snapshot
+  const unitSnapshot = useMemo(() => {
+    return PROJECT_OPTIONS.map((proj) => {
+      const pUnits = units.filter((u) => u.project === proj);
+      const available = pUnits.filter(
+        (u) => (u.status || 'available').toLowerCase() === 'available'
+      ).length;
+      return { project: proj, available, total: pUnits.length };
+    });
+  }, [units]);
+
+  // Follow-up Alerts (unworked 'new' first, then 'contacting')
+  const followUpLeads = useMemo(() => {
+    const unworked = scopedLeads.filter((l) => (l.status || 'new').toLowerCase() === 'new');
+    const contacting = scopedLeads.filter((l) => (l.status || '').toLowerCase() === 'contacting');
+    return [...unworked, ...contacting].slice(0, 6);
+  }, [scopedLeads]);
+
+  // Appointments (viewing leads)
+  const appointmentLeads = useMemo(() => {
+    return scopedLeads.filter((l) => (l.status || '').toLowerCase() === 'viewing');
+  }, [scopedLeads]);
+
+  // Filtered Leads for Leads Tab
+  const filteredLeads = useMemo(() => {
+    return scopedLeads.filter((l) => {
+      const q = searchQuery.toLowerCase().trim();
+      const matchSearch =
+        !q ||
+        (l.name || '').toLowerCase().includes(q) ||
+        (l.phone || '').toLowerCase().includes(q) ||
+        (l.project || '').toLowerCase().includes(q) ||
+        (l.notes || '').toLowerCase().includes(q);
+      const matchStatus =
+        statusFilter === 'all' || (l.status || 'new').toLowerCase() === statusFilter;
+      const matchProject = projectFilter === 'all' || l.project === projectFilter;
+      return matchSearch && matchStatus && matchProject;
+    });
+  }, [scopedLeads, searchQuery, statusFilter, projectFilter]);
+
+  // Paginated Leads for fast table rendering
+  const totalPages = Math.max(1, Math.ceil(filteredLeads.length / TABLE_PAGE_SIZE));
+  const paginatedLeads = useMemo(() => {
+    const start = (currentPage - 1) * TABLE_PAGE_SIZE;
+    return filteredLeads.slice(start, start + TABLE_PAGE_SIZE);
+  }, [filteredLeads, currentPage]);
+
+  // Add / Edit Lead
+  const openAddModal = () => {
+    setEditingLead(null);
+    setFormName('');
+    setFormPhone('');
+    setFormProject('L Tower 1');
+    setFormStatus('new');
+    setFormAssignee(
+      isAdmin && selectedRepId !== 'all' && selectedRepId !== 'unassigned'
+        ? selectedRepId
+        : userId
+    );
+    setFormNotes('');
+    setShowModal(true);
+  };
+
+  const openEditModal = (lead: Lead) => {
+    setEditingLead(lead);
+    setFormName(lead.name || '');
+    setFormPhone(lead.phone || '');
+    setFormProject(lead.project || 'L Tower 1');
+    setFormStatus((lead.status || 'new').toLowerCase());
+    setFormAssignee(lead.assigned_to || '');
+    setFormNotes(lead.notes || '');
+    setShowModal(true);
+  };
+
+  const handleSaveLead = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newName.trim() || !newPhone.trim()) return;
+    if (!formName.trim()) return;
+    setSaving(true);
+    try {
+      const payload: any = {
+        name: formName.trim(),
+        phone: formPhone.trim() || null,
+        project: formProject,
+        status: formStatus,
+        notes: formNotes.trim() || null,
+      };
+      if (isAdmin) {
+        payload.assigned_to = formAssignee || null;
+      }
 
-    const { data, error } = await supabase
-      .from('leads')
-      .insert([
-        {
-          full_name: newName,
-          phone: newPhone,
-          project_name: newProject || 'L Tower Condo',
-          unit_code: newUnit || 'Unit TBD',
-          status: 'new',
-          notes: newNotes,
-        },
-      ])
-      .select();
-
-    if (!error && data) {
-      setLeads((prev) => [data[0] as Lead, ...prev]);
-      setNewName('');
-      setNewPhone('');
-      setNewProject('');
-      setNewUnit('');
-      setNewNotes('');
-      setShowAddModal(false);
+      if (editingLead) {
+        const { error } = await supabase.from('leads').update(payload).eq('id', editingLead.id);
+        if (error) {
+          alert(`បរាជ័យក្នុងការកែប្រែ: ${error.message}`);
+          return;
+        }
+        flashNotice(`✅ បានកែប្រែព័ត៌មាន ${payload.name} រួចរាល់!`);
+      } else {
+        const { error } = await supabase.from('leads').insert({
+          ...payload,
+          assigned_to: isAdmin ? formAssignee || null : userId || null,
+        });
+        if (error) {
+          alert(`បរាជ័យក្នុងការបន្ថែមអតិថិជន: ${error.message}`);
+          return;
+        }
+        flashNotice(`✅ បានបន្ថែមអតិថិជនថ្មី ${payload.name} រួចរាល់!`);
+      }
+      setShowModal(false);
+      loadData();
+    } finally {
+      setSaving(false);
     }
   };
 
-  const totalLeads = leads.length;
-  const newLeadsCount = leads.filter((l) => l.status === 'new').length;
-  const contactedCount = leads.filter((l) => l.status === 'contacted').length;
-  const viewingCount = leads.filter((l) => l.status === 'viewing').length;
-  const closedCount = leads.filter((l) => l.status === 'closed').length;
-  const todayAppointments = todayStr
-    ? leads.filter((l) => l.next_follow_up?.startsWith(todayStr)).length
-    : 0;
-
-  const filteredLeads = leads.filter((lead) => {
-    const matchesStatus = statusFilter === 'all' || lead.status === statusFilter;
-    const q = searchQuery.toLowerCase();
-    const matchesSearch =
-      !q ||
-      lead.full_name?.toLowerCase().includes(q) ||
-      lead.phone?.toLowerCase().includes(q) ||
-      lead.project_name?.toLowerCase().includes(q) ||
-      lead.notes?.toLowerCase().includes(q);
-    return matchesStatus && matchesSearch;
-  });
-
-  const getStatusBadge = (status: LeadStatus) => {
-    switch (status) {
-      case 'new':
-        return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-[#B8A390]/20 text-[#7A6858]">ថ្មី</span>;
-      case 'contacted':
-        return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-amber-100 text-amber-700">កំពុងទំនាក់ទំនង</span>;
-      case 'viewing':
-        return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-purple-100 text-purple-700">ណាត់មើលបន្ទប់</span>;
-      case 'closed':
-        return <span className="inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium bg-emerald-100 text-emerald-700">បិទការលក់</span>;
+  const handleQuickStatus = async (leadId: string, newStatus: string) => {
+    const { error } = await supabase.from('leads').update({ status: newStatus }).eq('id', leadId);
+    if (error) {
+      alert(`Error: ${error.message}`);
+      return;
     }
+    setLeads((prev) => prev.map((l) => (l.id === leadId ? { ...l, status: newStatus } : l)));
+    flashNotice('✅ បានផ្លាស់ប្តូរស្ថានភាពរួចរាល់!');
+  };
+
+  const handleQuickReassign = async (leadId: string, newAssigneeId: string) => {
+    const val = newAssigneeId || null;
+    const { error } = await supabase.from('leads').update({ assigned_to: val }).eq('id', leadId);
+    if (error) {
+      alert(`មិនអាចផ្ទេរ Lead បានទេ: ${error.message}`);
+      return;
+    }
+    setLeads((prev) => prev.map((l) => (l.id === leadId ? { ...l, assigned_to: val } : l)));
+    flashNotice('✅ បានផ្ទេរ Lead ទៅ Sales ថ្មីរួចរាល់!');
   };
 
   return (
-    <div className="min-h-screen bg-[#F8F7F5] flex flex-col lg:flex-row font-sans text-slate-900">
-      {/* ==================== DESKTOP SIDEBAR ==================== */}
-      <aside className="hidden lg:flex lg:flex-col lg:w-64 lg:fixed lg:inset-y-0 bg-[#0B1528] text-white z-30">
-        {/* Logo L Tower */}
-        <div className="flex items-center gap-3 px-6 py-6 border-b border-slate-800/80">
+    <div className="min-h-screen bg-[#f4f6f9] flex flex-col lg:flex-row text-slate-800">
+      {/* Sidebar */}
+      <aside className="w-full lg:w-64 bg-[#0f172a] text-slate-200 flex-shrink-0 flex flex-col lg:sticky lg:top-0 lg:h-screen">
+        <div className="p-4 border-b border-slate-800/80 flex items-center gap-3">
           <img
             src="/ltower-logo.jpg"
-            alt="L Tower Loft Condo"
-            className="w-11 h-11 rounded-xl object-cover border border-[#B8A390]/40"
+            alt="L Tower Logo"
+            className="w-10 h-10 rounded-xl object-cover border border-[#b59472]/50 shadow-sm bg-white"
           />
-          <div>
-            <h1 className="font-bold tracking-wide text-base leading-none text-white">
-              L TOWER CRM
-            </h1>
-            <span className="inline-block mt-1.5 text-[10px] font-semibold tracking-wider px-2 py-0.5 rounded bg-[#B8A390]/20 text-[#D8C7B7] border border-[#B8A390]/40">
-              SALES WORKSPACE
-            </span>
+          <div className="min-w-0">
+            <p className="font-bold text-white tracking-wide text-sm truncate">L TOWER CRM</p>
+            <p className="text-[10px] text-[#d6b99a] uppercase tracking-wider">Sales Workspace</p>
           </div>
         </div>
 
-        {/* Navigation Links */}
-        <nav className="flex-1 px-4 py-6 space-y-1.5">
-          <Link
-            href="/sales"
-            className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl bg-[#B8A390]/20 text-[#E5D7CA] font-medium border-l-4 border-[#B8A390]"
+        <nav className="p-3 space-y-1 flex-1 overflow-y-auto">
+          <p className="px-3 pt-1 pb-1.5 text-[11px] font-bold text-[#d6b99a] uppercase tracking-wider">
+            ម៉ឺនុយមេ
+          </p>
+          <button
+            type="button"
+            onClick={() => setActiveTab('overview')}
+            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm transition ${
+              activeTab === 'overview'
+                ? 'bg-[#b59472]/20 text-[#f1dcc3] font-medium border border-[#b59472]/30'
+                : 'hover:bg-slate-800/80 text-slate-300'
+            }`}
           >
-            <Home className="w-5 h-5" />
+            <span>🏠</span>
             <span>ទំព័រដើម</span>
-          </Link>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('leads')}
+            className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm transition ${
+              activeTab === 'leads'
+                ? 'bg-[#b59472]/20 text-[#f1dcc3] font-medium border border-[#b59472]/30'
+                : 'hover:bg-slate-800/80 text-slate-300'
+            }`}
+          >
+            <span className="flex items-center gap-3">
+              <span>👥</span>
+              <span>អតិថិជន (Leads)</span>
+            </span>
+            <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-slate-800 text-[#d6b99a]">
+              {scopedLeads.length.toLocaleString()}
+            </span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setActiveTab('appointments')}
+            className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm transition ${
+              activeTab === 'appointments'
+                ? 'bg-[#b59472]/20 text-[#f1dcc3] font-medium border border-[#b59472]/30'
+                : 'hover:bg-slate-800/80 text-slate-300'
+            }`}
+          >
+            <span className="flex items-center gap-3">
+              <span>📅</span>
+              <span>ការណាត់ជួប</span>
+            </span>
+            <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-slate-800 text-purple-300">
+              {kpi.viewing.toLocaleString()}
+            </span>
+          </button>
+
           <Link
             href="/units"
-            className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-slate-300 hover:bg-slate-800/70 hover:text-white transition"
+            className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl hover:bg-slate-800/80 text-slate-300 text-sm transition"
           >
-            <Building2 className="w-5 h-5" />
+            <span>🏢</span>
             <span>បញ្ជីបន្ទប់ (Units)</span>
           </Link>
-          <button
-            onClick={() => setStatusFilter('all')}
-            className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-slate-300 hover:bg-slate-800/70 hover:text-white transition"
-          >
-            <Users className="w-5 h-5" />
-            <span>អតិថិជន (Leads)</span>
-          </button>
-          <button
-            onClick={() => setStatusFilter('viewing')}
-            className="w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-slate-300 hover:bg-slate-800/70 hover:text-white transition"
-          >
-            <Calendar className="w-5 h-5" />
-            <span>ការណាត់ជួប</span>
-          </button>
-          <Link
-            href="/admin"
-            className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-slate-300 hover:bg-slate-800/70 hover:text-white transition"
-          >
-            <LayoutDashboard className="w-5 h-5" />
-            <span>Admin Dashboard</span>
-          </Link>
+
+          {isAdmin && (
+            <>
+              <p className="px-3 pt-4 pb-1.5 text-[11px] font-bold text-[#d6b99a] uppercase tracking-wider">
+                ផ្នែកគ្រប់គ្រង
+              </p>
+              <Link
+                href="/admin"
+                className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl hover:bg-slate-800/80 text-slate-300 text-sm transition"
+              >
+                <span>📊</span>
+                <span>Admin Dashboard</span>
+              </Link>
+            </>
+          )}
         </nav>
 
-        {/* Bottom User Profile */}
-        <div className="p-4 border-t border-slate-800/80 space-y-3">
-          <div className="flex items-center gap-3 px-2">
-            <div className="w-9 h-9 rounded-full bg-[#B8A390] flex items-center justify-center font-bold text-sm text-white shrink-0">
-              YS
+        {/* Bottom User Profile & Always-Visible Logout */}
+        <div className="p-3 border-t border-slate-800/80 space-y-2 flex-shrink-0 bg-[#0f172a]">
+          <div className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl bg-slate-800/60">
+            <div className="w-8 h-8 rounded-full bg-[#b59472] text-white flex items-center justify-center font-bold text-xs flex-shrink-0">
+              {getInitials(userName, userEmail)}
             </div>
-            <div className="overflow-hidden">
-              <p className="text-sm font-semibold text-white truncate">យុន សុផា</p>
-              <p className="text-xs text-slate-400 truncate">{userEmail}</p>
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-bold text-white truncate">{userName || 'User'}</p>
+              <p className="text-[10px] text-slate-400 truncate">{userEmail}</p>
             </div>
+            <span
+              className={`px-1.5 py-0.5 text-[9px] font-bold rounded uppercase ${
+                isAdmin ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
+              }`}
+            >
+              {userRole}
+            </span>
           </div>
+
           <button
-            onClick={handleLogout}
-            className="w-full flex items-center gap-2.5 px-3 py-2 rounded-lg text-sm text-slate-300 hover:bg-red-500/10 hover:text-red-400 transition"
+            type="button"
+            onClick={async () => {
+              await supabase.auth.signOut();
+              window.location.href = '/login';
+            }}
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-red-300 hover:text-red-200 hover:bg-red-500/15 border border-slate-700/80 rounded-xl transition"
           >
-            <LogOut className="w-4 h-4" />
-            <span>ចាកចេញ</span>
+            <span>🚪</span>
+            <span>ចាកចេញ (Logout)</span>
           </button>
         </div>
       </aside>
 
-      {/* ==================== MOBILE TOP BAR ==================== */}
-      <header className="lg:hidden bg-[#0B1528] text-white px-4 py-3 flex items-center justify-between sticky top-0 z-30 border-b border-[#B8A390]/20">
-        <div className="flex items-center gap-2.5">
-          <img
-            src="/ltower-logo.jpg"
-            alt="L Tower Loft Condo"
-            className="w-8 h-8 rounded-lg object-cover border border-[#B8A390]/40"
-          />
-          <span className="font-bold tracking-wide text-sm">L TOWER CRM</span>
-          <span className="text-[10px] font-semibold px-2 py-0.5 rounded bg-[#B8A390]/20 text-[#D8C7B7] border border-[#B8A390]/40">
-            SALES
-          </span>
-        </div>
-      </header>
-
-      {/* ==================== MAIN CONTENT ==================== */}
-      <main className="flex-1 lg:pl-64 pb-24 lg:pb-12">
-        <div className="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 pt-5 lg:pt-8 space-y-5 lg:space-y-6">
-          {/* Desktop Top Greeting Header */}
-          <div className="hidden lg:flex items-center justify-between">
+      {/* Main Content */}
+      <main className="flex-1 p-4 md:p-7 overflow-x-hidden">
+        <div className="max-w-7xl mx-auto space-y-5">
+          {/* Header with Verified Tick & Admin Sales Rep Switcher */}
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm">
             <div>
-              <h2 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
-                សួស្តី, យុន សុផា
-                <BadgeCheck className="w-6 h-6 text-[#B8A390]" />
-              </h2>
-              <p className="text-sm text-slate-500 mt-0.5">{userEmail}</p>
-            </div>
-            <div className="flex items-center gap-3">
-              <button
-                onClick={() => setShowAddModal(true)}
-                className="inline-flex items-center gap-2 bg-[#B8A390] hover:bg-[#A28C78] text-white px-5 py-2.5 rounded-xl font-medium text-sm shadow-sm transition cursor-pointer"
-              >
-                <Plus className="w-4 h-4" />
-                <span>បន្ថែមអតិថិជនថ្មី</span>
-              </button>
-              <button className="p-2.5 rounded-xl border border-slate-200 bg-white text-slate-600 hover:bg-slate-50">
-                <Bell className="w-5 h-5" />
-              </button>
-            </div>
-          </div>
-
-          {/* Mobile Greeting & Quick Actions */}
-          <div className="lg:hidden space-y-4">
-            <div className="flex items-center gap-3">
-              <div className="w-12 h-12 rounded-full bg-[#B8A390] flex items-center justify-center font-bold text-white text-base shrink-0">
-                YS
-              </div>
-              <div>
-                <h2 className="text-lg font-bold text-slate-900 flex items-center gap-1.5">
-                  សួស្តី, យុន សុផា
-                  <BadgeCheck className="w-5 h-5 text-[#B8A390]" />
-                </h2>
-                <p className="text-xs text-slate-500">គណនី៖ {userEmail}</p>
-              </div>
-            </div>
-
-            <div className="grid grid-cols-2 gap-2.5">
-              <Link
-                href="/units"
-                className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-white border border-slate-200 text-sm font-medium text-slate-800 shadow-xs"
-              >
-                <Building2 className="w-4 h-4 text-[#B8A390]" />
-                Units Inventory
-              </Link>
-              <Link
-                href="/admin"
-                className="flex items-center justify-center gap-2 py-2.5 px-3 rounded-xl bg-white border border-slate-200 text-sm font-medium text-slate-800 shadow-xs"
-              >
-                <LayoutDashboard className="w-4 h-4 text-[#B8A390]" />
-                Admin Dashboard
-              </Link>
-              <button
-                onClick={() => setShowAddModal(true)}
-                className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-[#B8A390] hover:bg-[#A28C78] text-white text-sm font-medium shadow-xs"
-              >
-                <Plus className="w-4 h-4" />
-                បន្ថែមអតិថិជនថ្មី
-              </button>
-              <button
-                onClick={handleLogout}
-                className="flex items-center justify-center gap-1.5 py-2.5 px-3 rounded-xl bg-white border border-slate-200 text-sm font-medium text-slate-800 shadow-xs"
-              >
-                <LogOut className="w-4 h-4 text-slate-500" />
-                ចាកចេញ
-              </button>
-            </div>
-          </div>
-
-          {/* ==================== STATS CARDS ==================== */}
-          <div className="grid grid-cols-2 lg:grid-cols-5 gap-3 lg:gap-4">
-            <div
-              onClick={() => setStatusFilter('all')}
-              className={`bg-white p-4 rounded-2xl border-2 cursor-pointer transition shadow-xs ${
-                statusFilter === 'all' ? 'border-[#B8A390]' : 'border-slate-200 hover:border-[#B8A390]/60'
-              }`}
-            >
-              <div className="flex items-center justify-between mb-2">
-                <Users className="w-6 h-6 text-[#B8A390]" />
-                <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#B8A390]/15 text-[#7A6858]">
-                  សរុប
-                </span>
-              </div>
-              <p className="text-xs font-medium text-slate-500">Leads សរុប</p>
-              <p className="text-2xl font-bold text-slate-900 mt-0.5">{totalLeads}</p>
-              <div className="w-full bg-slate-100 h-1.5 rounded-full mt-2.5 overflow-hidden">
-                <div className="bg-[#B8A390] h-full rounded-full w-2/3"></div>
-              </div>
-            </div>
-
-            <div className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs order-2 lg:order-3">
-              <div className="flex items-center justify-between mb-2">
-                <Clock className="w-6 h-6 text-amber-500" />
-              </div>
-              <p className="text-xs font-medium text-slate-500">ណាត់ថ្ងៃនេះ</p>
-              <p className="text-2xl font-bold text-amber-500 mt-0.5">{todayAppointments}</p>
-            </div>
-
-            <div
-              onClick={() => setStatusFilter('new')}
-              className={`bg-white p-4 rounded-2xl border cursor-pointer transition shadow-xs order-3 lg:order-2 ${
-                statusFilter === 'new' ? 'border-[#B8A390] ring-1 ring-[#B8A390]' : 'border-slate-200 hover:border-[#B8A390]/60'
-              }`}
-            >
-              <div className="flex items-center justify-between mb-2">
-                <Sparkles className="w-6 h-6 text-[#B8A390]" />
-                <span className="text-[11px] font-medium px-2 py-0.5 rounded-full bg-[#B8A390]/15 text-[#7A6858]">
-                  ទើបចូល
-                </span>
-              </div>
-              <p className="text-xs font-medium text-slate-500">Lead ថ្មី</p>
-              <p className="text-2xl font-bold text-[#7A6858] mt-0.5">{newLeadsCount}</p>
-            </div>
-
-            <div
-              onClick={() => setStatusFilter('viewing')}
-              className={`bg-white p-4 rounded-2xl border cursor-pointer transition shadow-xs order-4 ${
-                statusFilter === 'viewing' ? 'border-purple-500 ring-1 ring-purple-500' : 'border-slate-200 hover:border-purple-300'
-              }`}
-            >
-              <div className="flex items-center justify-between mb-2">
-                <KeyRound className="w-6 h-6 text-purple-600" />
-              </div>
-              <p className="text-xs font-medium text-slate-500">ណាត់មើលបន្ទប់</p>
-              <p className="text-2xl font-bold text-purple-600 mt-0.5">{viewingCount}</p>
-            </div>
-
-            <div
-              onClick={() => setStatusFilter('closed')}
-              className={`col-span-2 lg:col-span-1 bg-white p-4 rounded-2xl border cursor-pointer transition shadow-xs order-5 ${
-                statusFilter === 'closed' ? 'border-emerald-500 ring-1 ring-emerald-500' : 'border-slate-200 hover:border-emerald-300'
-              }`}
-            >
-              <div className="flex items-center justify-between mb-2">
-                <Handshake className="w-6 h-6 text-emerald-600" />
-              </div>
-              <p className="text-xs font-medium text-slate-500">បិទការលក់បាន</p>
-              <p className="text-2xl font-bold text-emerald-600 mt-0.5">{closedCount}</p>
-            </div>
-          </div>
-
-          {/* ==================== SEARCH & FILTER PILLS ==================== */}
-          <div className="space-y-3">
-            <div className="flex gap-2">
-              <div className="relative flex-1">
-                <Search className="w-4 h-4 text-slate-400 absolute left-3.5 top-1/2 -translate-y-1/2" />
-                <input
-                  type="text"
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  placeholder="ស្វែងរកឈ្មោះ លេខទូរស័ព្ទ គម្រោង ឬកំណត់ចំណាំ..."
-                  className="w-full pl-10 pr-4 py-2.5 rounded-xl bg-white border border-slate-200 text-sm focus:outline-none focus:ring-2 focus:ring-[#B8A390]"
-                />
-              </div>
-              <button className="p-2.5 rounded-xl bg-white border border-slate-200 text-slate-600 hover:bg-slate-50 shrink-0">
-                <SlidersHorizontal className="w-5 h-5" />
-              </button>
-            </div>
-
-            <div className="flex items-center gap-2 overflow-x-auto pb-1 no-scrollbar">
-              {[
-                { key: 'all', label: `ទាំងអស់ (${totalLeads})` },
-                { key: 'new', label: `ថ្មី (${newLeadsCount})` },
-                { key: 'contacted', label: `កំពុងទំនាក់ទំនង (${contactedCount})` },
-                { key: 'viewing', label: `ណាត់មើលបន្ទប់ (${viewingCount})` },
-                { key: 'closed', label: `បិទការលក់ (${closedCount})` },
-              ].map((tab) => (
-                <button
-                  key={tab.key}
-                  onClick={() => setStatusFilter(tab.key as 'all' | LeadStatus)}
-                  className={`px-4 py-1.5 rounded-full text-xs font-medium whitespace-nowrap transition cursor-pointer ${
-                    statusFilter === tab.key
-                      ? 'bg-[#B8A390] text-white shadow-xs'
-                      : 'bg-white text-slate-600 border border-slate-200 hover:bg-slate-50'
-                  }`}
+              <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
+                <span>សួស្តី, {userName || 'Sales'}</span>
+                <span
+                  title="Verified Account"
+                  className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-sky-500 text-white shadow-sm flex-shrink-0"
                 >
-                  {tab.label}
-                </button>
-              ))}
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={3.5}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className="w-3.5 h-3.5"
+                  >
+                    <path d="M20 6 9 17l-5-5" />
+                  </svg>
+                </span>
+              </h1>
+              <p className="text-xs text-slate-500 mt-0.5">
+                {isAdmin
+                  ? `មើលការងារក្រុម Sales ទាំងមូល (${selectedRepId === 'all' ? 'All Team' : selectedRepId === 'unassigned' ? 'Unassigned' : getRepName(selectedRepId)})`
+                  : userEmail}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {/* ADMIN ONLY: Sales Rep Switcher */}
+              {isAdmin && (
+                <select
+                  value={selectedRepId}
+                  onChange={(e) => setSelectedRepId(e.target.value)}
+                  className="px-3.5 py-2 text-xs font-semibold bg-[#0f172a] text-[#f1dcc3] border border-[#b59472]/50 rounded-xl cursor-pointer focus:outline-none"
+                >
+                  <option value="all">👥 ក្រុមទាំងអស់ (All Team — {leads.length.toLocaleString()})</option>
+                  <option value="unassigned">
+                    ⚠️ មិនទាន់ចែក (Unassigned — {leads.filter((l) => !l.assigned_to).length.toLocaleString()})
+                  </option>
+                  {salesTeam.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      👤 {m.full_name || m.email} ({leads.filter((l) => l.assigned_to === m.id).length.toLocaleString()})
+                    </option>
+                  ))}
+                </select>
+              )}
+
+              <button
+                type="button"
+                onClick={loadData}
+                className="px-3.5 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-xl hover:bg-slate-100 transition"
+              >
+                ↻ ផ្ទុកឡើងវិញ
+              </button>
+              <button
+                type="button"
+                onClick={openAddModal}
+                className="px-4 py-2 text-xs font-semibold bg-[#b59472] text-white rounded-xl hover:bg-[#a1805f] transition shadow-sm"
+              >
+                + បន្ថែមអតិថិជនថ្មី
+              </button>
             </div>
           </div>
 
-          {/* ==================== LEADS LIST ==================== */}
-          <div>
-            <h3 className="text-base font-bold text-slate-900 mb-3">
-              បញ្ជីអតិថិជន{' '}
-              <span className="text-sm font-normal text-slate-500 ml-1">
-                {filteredLeads.length} នាក់
-              </span>
-            </h3>
+          {noticeMsg && (
+            <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-2xl text-sm font-medium">
+              {noticeMsg}
+            </div>
+          )}
 
-            {loading ? (
-              <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">
-                កំពុងទាញទិន្នន័យ...
-              </div>
-            ) : filteredLeads.length === 0 ? (
-              <div className="bg-white rounded-2xl border border-slate-200 p-8 text-center text-sm text-slate-500">
-                មិនមានទិន្នន័យអតិថិជនទេ។
-              </div>
-            ) : (
-              <>
-                <div className="space-y-3 lg:hidden">
-                  {filteredLeads.map((lead) => (
-                    <div
-                      key={lead.id}
-                      className="bg-white p-4 rounded-2xl border border-slate-200 shadow-xs space-y-3"
+          {errorMsg && (
+            <div className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-2xl text-sm">
+              <strong>⚠️ ព័ត៌មានបច្ចេកទេស៖</strong> {errorMsg}
+            </div>
+          )}
+
+          {/* KPI Cards */}
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+            <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm">
+              <p className="text-[11px] text-slate-500">Leads សរុប</p>
+              <p className="text-2xl font-bold text-slate-900 mt-1">{kpi.total.toLocaleString()}</p>
+            </div>
+            <div className="bg-white p-4 rounded-2xl border border-amber-200/80 shadow-sm">
+              <p className="text-[11px] text-amber-700">
+                Lead ថ្មី (មិនទាន់ទាក់ទង)
+              </p>
+              <p className="text-2xl font-bold text-amber-600 mt-1">{kpi.newCount.toLocaleString()}</p>
+            </div>
+            <div className="bg-white p-4 rounded-2xl border border-sky-200/80 shadow-sm">
+              <p className="text-[11px] text-sky-700">កំពុងទំនាក់ទំនង</p>
+              <p className="text-2xl font-bold text-sky-600 mt-1">{kpi.contacting.toLocaleString()}</p>
+            </div>
+            <div className="bg-white p-4 rounded-2xl border border-purple-200/80 shadow-sm">
+              <p className="text-[11px] text-purple-700">ណាត់មើលបន្ទប់</p>
+              <p className="text-2xl font-bold text-purple-600 mt-1">{kpi.viewing.toLocaleString()}</p>
+            </div>
+            <div className="bg-white p-4 rounded-2xl border border-emerald-200/80 shadow-sm col-span-2 md:col-span-1">
+              <p className="text-[11px] text-emerald-700">បិទការលក់បាន</p>
+              <p className="text-2xl font-bold text-emerald-600 mt-1">{kpi.closed.toLocaleString()}</p>
+            </div>
+          </div>
+
+          {/* ================= TAB 1: OVERVIEW ================= */}
+          {activeTab === 'overview' && (
+            <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+              <div className="lg:col-span-2 space-y-5">
+                {/* Unworked / Follow-up Alerts */}
+                <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-5">
+                  <div className="flex items-center justify-between mb-3">
+                    <h2 className="font-bold text-slate-900 text-sm">
+                      ⚡ ការងារត្រូវតាមដាន &amp; Lead ថ្មី (Unworked Alerts)
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('leads')}
+                      className="text-xs font-medium text-[#9c7954] hover:underline"
                     >
-                      <div className="flex items-start justify-between">
-                        <div className="flex items-center gap-3">
-                          <div className="w-11 h-11 rounded-full bg-[#B8A390]/15 text-[#7A6858] flex items-center justify-center font-bold text-sm shrink-0">
-                            {lead.full_name?.slice(0, 2) || 'អ'}
-                          </div>
-                          <div>
-                            <p className="font-bold text-slate-900 text-sm">{lead.full_name}</p>
-                            <p className="text-xs text-slate-600">{lead.phone}</p>
-                            <p className="text-xs text-slate-500 mt-0.5">
-                              {lead.project_name || 'L Tower Condo'} - {lead.unit_code || 'Unit TBD'}
-                            </p>
-                          </div>
-                        </div>
-                        <div className="flex flex-col items-end gap-1">
-                          {getStatusBadge(lead.status)}
-                        </div>
-                      </div>
+                      មើលទាំងអស់ →
+                    </button>
+                  </div>
 
-                      <div className="flex items-center gap-4 pt-2 border-t border-slate-100 text-xs font-medium text-slate-600">
-                        <a href={`tel:${lead.phone}`} className="flex items-center gap-1.5 hover:text-[#7A6858]">
-                          <Phone className="w-4 h-4" /> Call
-                        </a>
-                        <a
-                          href={`https://wa.me/${lead.phone.replace(/\D/g, '')}`}
-                          target="_blank"
-                          rel="noreferrer"
-                          className="flex items-center gap-1.5 hover:text-emerald-600"
+                  {loading ? (
+                    <p className="text-xs text-slate-400 py-6 text-center">កំពុងទាញទិន្នន័យ...</p>
+                  ) : followUpLeads.length === 0 ? (
+                    <p className="text-xs text-slate-400 py-6 text-center">
+                      🎉 មិនមាន Lead ថ្មី ឬកំពុងទំនាក់ទំនងដែលត្រូវតាមដានទេ!
+                    </p>
+                  ) : (
+                    <div className="divide-y divide-slate-100">
+                      {followUpLeads.map((lead) => {
+                        const meta = statusMeta(lead.status);
+                        const tel = formatPhoneLink(lead.phone);
+                        const isNew = (lead.status || 'new').toLowerCase() === 'new';
+                        return (
+                          <div
+                            key={lead.id}
+                            className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                          >
+                            <div>
+                              <div className="flex flex-wrap items-center gap-2">
+                                <p className="font-semibold text-sm text-slate-900">
+                                  {lead.name || 'No Name'}
+                                </p>
+                                <span
+                                  className={`px-2 py-0.5 text-[10px] font-semibold rounded-full border ${meta.badge}`}
+                                >
+                                  {isNew ? '⚠️ ' : ''}
+                                  {meta.label}
+                                </span>
+                                {isAdmin && (
+                                  <span className="px-2 py-0.5 text-[10px] font-medium rounded-full bg-slate-100 text-slate-600">
+                                    👤 {getRepName(lead.assigned_to)}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs text-slate-500 mt-0.5">
+                                {lead.project || 'L Tower'} {lead.phone ? `• ${lead.phone}` : ''}
+                              </p>
+                            </div>
+                            <div className="flex items-center gap-1.5">
+                              {tel && (
+                                <>
+                                  <a
+                                    href={`tel:${tel}`}
+                                    className="px-2.5 py-1.5 text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg hover:bg-emerald-100"
+                                  >
+                                    📞 Call
+                                  </a>
+                                  <a
+                                    href={`https://t.me/${tel}`}
+                                    target="_blank"
+                                    rel="noreferrer"
+                                    className="px-2.5 py-1.5 text-[11px] font-semibold bg-sky-50 text-sky-700 border border-sky-200 rounded-lg hover:bg-sky-100"
+                                  >
+                                    Telegram
+                                  </a>
+                                </>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => openEditModal(lead)}
+                                className="px-2.5 py-1.5 text-[11px] font-medium bg-slate-50 text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-100"
+                              >
+                                កែ
+                              </button>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </div>
+
+                {/* Recent Leads */}
+                <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-5">
+                  <h2 className="font-bold text-slate-900 text-sm mb-3">
+                    👥 អតិថិជនថ្មីៗ (៥ នាក់ចុងក្រោយ)
+                  </h2>
+                  {scopedLeads.length === 0 ? (
+                    <p className="text-xs text-slate-400 py-6 text-center">មិនទាន់មានទិន្នន័យអតិថិជនទេ</p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs text-left">
+                        <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
+                          <tr>
+                            <th className="px-3 py-2.5">ឈ្មោះ</th>
+                            <th className="px-3 py-2.5">គម្រោង</th>
+                            {isAdmin && <th className="px-3 py-2.5">Sales ទទួល</th>}
+                            <th className="px-3 py-2.5">ស្ថានភាព</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {scopedLeads.slice(0, 5).map((l) => (
+                            <tr key={l.id} className="hover:bg-slate-50/70">
+                              <td className="px-3 py-2.5 font-semibold text-slate-900">
+                                {l.name}
+                                <p className="text-[10px] font-normal text-slate-400">{l.phone || '-'}</p>
+                              </td>
+                              <td className="px-3 py-2.5 text-slate-600">{l.project || '-'}</td>
+                              {isAdmin && (
+                                <td className="px-3 py-2.5 text-slate-600">
+                                  {getRepName(l.assigned_to)}
+                                </td>
+                              )}
+                              <td className="px-3 py-2.5">
+                                <span
+                                  className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold ${
+                                    statusMeta(l.status).badge
+                                  }`}
+                                >
+                                  {statusMeta(l.status).label}
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
+                </div>
+              </div>
+
+              {/* Right Column */}
+              <div className="space-y-5">
+                <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-5">
+                  <div className="flex items-center justify-between mb-3">
+                    <h2 className="font-bold text-slate-900 text-sm">
+                      🏢 បន្ទប់ទំនេរ (Quick Snapshot)
+                    </h2>
+                    <Link
+                      href="/units"
+                      className="text-xs font-medium text-[#9c7954] hover:underline"
+                    >
+                      មើលទាំងអស់ →
+                    </Link>
+                  </div>
+                  <div className="space-y-2.5">
+                    {unitSnapshot.map((u) => (
+                      <Link
+                        key={u.project}
+                        href="/units"
+                        className="flex items-center justify-between p-3 rounded-xl bg-slate-50 border border-slate-200/80 hover:border-[#b59472]/60 transition"
+                      >
+                        <span className="font-semibold text-sm text-slate-800">{u.project}</span>
+                        <span className="text-xs font-bold text-emerald-700 bg-emerald-50 px-2.5 py-1 rounded-full border border-emerald-200">
+                          {u.available} ទំនេរ / {u.total}
+                        </span>
+                      </Link>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-5">
+                  <div className="flex items-center justify-between mb-3">
+                    <h2 className="font-bold text-slate-900 text-sm">
+                      📅 ណាត់មើលបន្ទប់ ({appointmentLeads.length.toLocaleString()})
+                    </h2>
+                    <button
+                      type="button"
+                      onClick={() => setActiveTab('appointments')}
+                      className="text-xs font-medium text-purple-700 hover:underline"
+                    >
+                      មើលទាំងអស់ →
+                    </button>
+                  </div>
+                  {appointmentLeads.length === 0 ? (
+                    <p className="text-xs text-slate-400 py-4 text-center">
+                      មិនទាន់មានការណាត់ជួបទេ
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      {appointmentLeads.slice(0, 4).map((l) => (
+                        <div
+                          key={l.id}
+                          className="p-2.5 rounded-xl bg-purple-50/60 border border-purple-100"
                         >
-                          <MessageCircle className="w-4 h-4" /> WhatsApp
-                        </a>
-                        <button className="flex items-center gap-1.5 hover:text-slate-900">
-                          <FileText className="w-4 h-4" /> Notes
+                          <p className="text-xs font-bold text-purple-900">{l.name}</p>
+                          <p className="text-[11px] text-purple-700">
+                            {l.project || 'L Tower'} {l.phone ? `• ${l.phone}` : ''}
+                          </p>
+                          {isAdmin && (
+                            <p className="text-[10px] text-purple-600 mt-0.5 font-medium">
+                              👤 Sales: {getRepName(l.assigned_to)}
+                            </p>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </div>
+            </div>
+          )}
+
+          {/* ================= TAB 2: ALL LEADS (WITH PAGINATION) ================= */}
+          {activeTab === 'leads' && (
+            <div className="space-y-4">
+              <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm space-y-3">
+                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                  <input
+                    type="text"
+                    placeholder="ស្វែងរកឈ្មោះ លេខទូរស័ព្ទ គម្រោង ឬកំណត់ចំណាំ..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="md:col-span-2 px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#b59472]/40"
+                  />
+                  <select
+                    value={projectFilter}
+                    onChange={(e) => setProjectFilter(e.target.value)}
+                    className="px-3 py-2.5 text-sm border border-slate-200 rounded-xl bg-white"
+                  >
+                    <option value="all">គម្រោងទាំងអស់ (L1/L2/L3)</option>
+                    {PROJECT_OPTIONS.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div className="flex flex-wrap gap-2">
+                  {[
+                    { value: 'all', label: `ទាំងអស់ (${scopedLeads.length.toLocaleString()})` },
+                    { value: 'new', label: `ថ្មី (${kpi.newCount.toLocaleString()})` },
+                    { value: 'contacting', label: `កំពុងទំនាក់ទំនង (${kpi.contacting.toLocaleString()})` },
+                    { value: 'viewing', label: `ណាត់មើលបន្ទប់ (${kpi.viewing.toLocaleString()})` },
+                    { value: 'closed', label: `បិទការលក់ (${kpi.closed.toLocaleString()})` },
+                  ].map((tab) => (
+                    <button
+                      key={tab.value}
+                      type="button"
+                      onClick={() => setStatusFilter(tab.value)}
+                      className={`px-3 py-1.5 text-xs font-semibold rounded-xl border transition ${
+                        statusFilter === tab.value
+                          ? 'bg-[#b59472] text-white border-[#b59472]'
+                          : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-slate-100 font-bold text-sm text-slate-800">
+                  បញ្ជីអតិថិជន ({filteredLeads.length.toLocaleString()} នាក់)
+                </div>
+                {loading ? (
+                  <p className="p-10 text-center text-sm text-slate-400">កំពុងទាញទិន្នន័យ...</p>
+                ) : filteredLeads.length === 0 ? (
+                  <p className="p-10 text-center text-sm text-slate-400">មិនមានទិន្នន័យអតិថិជនទេ</p>
+                ) : (
+                  <>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-sm text-left">
+                        <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 text-xs uppercase tracking-wider">
+                          <tr>
+                            <th className="px-5 py-3">ឈ្មោះ &amp; ទូរស័ព្ទ</th>
+                            <th className="px-4 py-3">គម្រោង</th>
+                            {isAdmin && <th className="px-4 py-3">ផ្ទេរ / Assign Sales</th>}
+                            <th className="px-4 py-3">ស្ថានភាព</th>
+                            <th className="px-5 py-3 text-right">សកម្មភាព</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {paginatedLeads.map((lead) => {
+                            const tel = formatPhoneLink(lead.phone);
+                            return (
+                              <tr key={lead.id} className="hover:bg-slate-50/70">
+                                <td className="px-5 py-3.5 whitespace-nowrap">
+                                  <p className="font-bold text-slate-900">{lead.name || 'No Name'}</p>
+                                  <p className="text-xs text-slate-500">{lead.phone || '-'}</p>
+                                </td>
+                                <td className="px-4 py-3.5 text-slate-700 whitespace-nowrap">
+                                  {lead.project || '-'}
+                                </td>
+                                {isAdmin && (
+                                  <td className="px-4 py-3.5 whitespace-nowrap">
+                                    <select
+                                      value={lead.assigned_to || ''}
+                                      onChange={(e) => handleQuickReassign(lead.id, e.target.value)}
+                                      className={`text-xs font-medium px-2.5 py-1.5 rounded-xl border cursor-pointer ${
+                                        lead.assigned_to
+                                          ? 'bg-white border-slate-200 text-slate-800'
+                                          : 'bg-amber-50 border-amber-300 text-amber-800'
+                                      }`}
+                                    >
+                                      <option value="">-- មិនទាន់ចែក --</option>
+                                      {salesTeam.map((m) => (
+                                        <option key={m.id} value={m.id}>
+                                          {m.full_name || m.email}
+                                        </option>
+                                      ))}
+                                    </select>
+                                  </td>
+                                )}
+                                <td className="px-4 py-3.5 whitespace-nowrap">
+                                  <select
+                                    value={(lead.status || 'new').toLowerCase()}
+                                    onChange={(e) => handleQuickStatus(lead.id, e.target.value)}
+                                    className={`text-xs font-semibold px-2.5 py-1 rounded-full border bg-white cursor-pointer ${
+                                      statusMeta(lead.status).badge
+                                    }`}
+                                  >
+                                    {STATUS_OPTIONS.map((o) => (
+                                      <option key={o.value} value={o.value}>
+                                        {o.label}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </td>
+                                <td className="px-5 py-3.5 text-right whitespace-nowrap">
+                                  <div className="inline-flex items-center gap-1.5">
+                                    {tel && (
+                                      <a
+                                        href={`tel:${tel}`}
+                                        className="px-2.5 py-1.5 text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg hover:bg-emerald-100"
+                                      >
+                                        Call
+                                      </a>
+                                    )}
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditModal(lead)}
+                                      className="px-2.5 py-1.5 text-xs font-medium bg-slate-50 text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-100"
+                                    >
+                                      កែ
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* Pagination Bar */}
+                    <div className="px-4 py-3 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
+                      <span>
+                        បង្ហាញជួរ{' '}
+                        <strong>
+                          {((currentPage - 1) * TABLE_PAGE_SIZE + 1).toLocaleString()} -{' '}
+                          {Math.min(currentPage * TABLE_PAGE_SIZE, filteredLeads.length).toLocaleString()}
+                        </strong>{' '}
+                        នៃ <strong>{filteredLeads.length.toLocaleString()}</strong> Leads
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={currentPage === 1}
+                          onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                          className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40"
+                        >
+                          ← មុន
+                        </button>
+                        <span className="font-semibold text-slate-700">
+                          ទំព័រ {currentPage} / {totalPages}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={currentPage === totalPages}
+                          onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                          className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40"
+                        >
+                          បន្ទាប់ →
                         </button>
                       </div>
                     </div>
-                  ))}
-                </div>
+                  </>
+                )}
+              </div>
+            </div>
+          )}
 
-                <div className="hidden lg:block bg-white rounded-2xl border border-slate-200 overflow-hidden shadow-xs">
-                  <table className="w-full text-left border-collapse">
-                    <thead>
-                      <tr className="bg-slate-50 border-b border-slate-200 text-xs font-semibold text-slate-500">
-                        <th className="py-3.5 px-5">ឈ្មោះអតិថិជន</th>
-                        <th className="py-3.5 px-4">លេខទូរស័ព្ទ</th>
-                        <th className="py-3.5 px-4">គម្រោង & លេខបន្ទប់</th>
-                        <th className="py-3.5 px-4">ស្ថានភាព</th>
-                        <th className="py-3.5 px-5 text-right">សកម្មភាព</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 text-sm">
-                      {filteredLeads.map((lead) => (
-                        <tr key={lead.id} className="hover:bg-slate-50/70 transition">
-                          <td className="py-3.5 px-5">
-                            <div className="flex items-center gap-3">
-                              <div className="w-9 h-9 rounded-full bg-[#B8A390]/15 text-[#7A6858] flex items-center justify-center font-bold text-xs shrink-0">
-                                {lead.full_name?.slice(0, 2) || 'អ'}
-                              </div>
-                              <span className="font-semibold text-slate-900">{lead.full_name}</span>
-                            </div>
-                          </td>
-                          <td className="py-3.5 px-4 text-slate-600">{lead.phone}</td>
-                          <td className="py-3.5 px-4 text-slate-600">
-                            {lead.project_name || 'L Tower Condo'} - {lead.unit_code || 'Unit TBD'}
-                          </td>
-                          <td className="py-3.5 px-4">{getStatusBadge(lead.status)}</td>
-                          <td className="py-3.5 px-5">
-                            <div className="flex items-center justify-end gap-2">
-                              <a
-                                href={`tel:${lead.phone}`}
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-100"
-                              >
-                                <Phone className="w-3.5 h-3.5" /> Call
-                              </a>
-                              <a
-                                href={`https://wa.me/${lead.phone.replace(/\D/g, '')}`}
-                                target="_blank"
-                                rel="noreferrer"
-                                className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-emerald-50 hover:text-emerald-700 hover:border-emerald-200"
-                              >
-                                <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
-                              </a>
-                              <button className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-lg border border-slate-200 text-xs font-medium text-slate-700 hover:bg-slate-100">
-                                <FileText className="w-3.5 h-3.5" /> Notes
-                              </button>
-                            </div>
-                          </td>
-                        </tr>
-                      ))}
-                    </tbody>
-                  </table>
+          {/* ================= TAB 3: TEAM APPOINTMENTS ================= */}
+          {activeTab === 'appointments' && (
+            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-5">
+              <h2 className="font-bold text-slate-900 text-base mb-4">
+                📅 បញ្ជីការណាត់មើលបន្ទប់ ({appointmentLeads.length.toLocaleString()} នាក់)
+              </h2>
+              {appointmentLeads.length === 0 ? (
+                <p className="py-10 text-center text-sm text-slate-400">
+                  មិនទាន់មានអតិថិជនណាត់មើលបន្ទប់ទេ
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {appointmentLeads.map((l) => {
+                    const tel = formatPhoneLink(l.phone);
+                    return (
+                      <div
+                        key={l.id}
+                        className="p-4 rounded-2xl border border-purple-200/80 bg-purple-50/40 space-y-2"
+                      >
+                        <div className="flex items-start justify-between gap-2">
+                          <div>
+                            <p className="font-bold text-slate-900">{l.name}</p>
+                            <p className="text-xs text-slate-600">{l.phone || '-'}</p>
+                          </div>
+                          <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-purple-100 text-purple-800 whitespace-nowrap">
+                            {l.project || 'L Tower'}
+                          </span>
+                        </div>
+
+                        {isAdmin && (
+                          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-purple-200/80 text-[11px] font-semibold text-purple-800">
+                            <span>👤 Sales ទទួល៖</span>
+                            <span>{getRepName(l.assigned_to)}</span>
+                          </div>
+                        )}
+
+                        {l.notes && <p className="text-xs text-slate-600">{l.notes}</p>}
+
+                        <div className="flex items-center gap-2 pt-2">
+                          {tel && (
+                            <a
+                              href={`tel:${tel}`}
+                              className="flex-1 text-center py-1.5 text-xs font-semibold bg-emerald-600 text-white rounded-lg hover:bg-emerald-700"
+                            >
+                              📞 Call ភ្ញៀវ
+                            </a>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() => openEditModal(l)}
+                            className="px-3 py-1.5 text-xs font-medium bg-white border border-slate-200 rounded-lg"
+                          >
+                            កែ
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
                 </div>
-              </>
-            )}
-          </div>
+              )}
+            </div>
+          )}
+
+          <p className="text-center text-xs text-slate-400 pt-2">© 2026 L Tower</p>
         </div>
       </main>
 
-      {/* ==================== MOBILE BOTTOM NAVIGATION ==================== */}
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 bg-white border-t border-slate-200 px-2 py-2 flex items-center justify-around z-30">
-        <Link href="/sales" className="flex flex-col items-center gap-1 text-[#B8A390] text-[10px] font-medium">
-          <Home className="w-5 h-5" />
-          <span>ទំព័រដើម</span>
-        </Link>
-        <Link href="/units" className="flex flex-col items-center gap-1 text-slate-500 text-[10px]">
-          <Building2 className="w-5 h-5" />
-          <span>បញ្ជីបន្ទប់</span>
-        </Link>
-        <button
-          onClick={() => setStatusFilter('all')}
-          className="flex flex-col items-center gap-1 text-slate-500 text-[10px]"
-        >
-          <Users className="w-5 h-5" />
-          <span>អតិថិជន</span>
-        </button>
-        <button
-          onClick={() => setStatusFilter('viewing')}
-          className="flex flex-col items-center gap-1 text-slate-500 text-[10px]"
-        >
-          <Calendar className="w-5 h-5" />
-          <span>ការណាត់ជួប</span>
-        </button>
-        <Link href="/admin" className="flex flex-col items-center gap-1 text-slate-500 text-[10px]">
-          <UserCircle2 className="w-5 h-5" />
-          <span>គណនី</span>
-        </Link>
-      </nav>
-
-      {/* ==================== ADD LEAD MODAL ==================== */}
-      {showAddModal && (
-        <div className="fixed inset-0 bg-slate-900/50 flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-2xl max-w-md w-full p-6 space-y-4 shadow-xl">
-            <h3 className="text-lg font-bold text-slate-900">បន្ថែមអតិថិជនថ្មី</h3>
-            <form onSubmit={handleAddLead} className="space-y-3">
-              <input
-                type="text"
-                required
-                placeholder="ឈ្មោះអតិថិជន *"
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-[#B8A390] outline-none"
-              />
-              <input
-                type="tel"
-                required
-                placeholder="លេខទូរស័ព្ទ *"
-                value={newPhone}
-                onChange={(e) => setNewPhone(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-[#B8A390] outline-none"
-              />
-              <div className="grid grid-cols-2 gap-2.5">
+      {/* Add / Edit Lead Modal */}
+      {showModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-4">
+          <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-100 p-6">
+            <h3 className="text-lg font-bold text-slate-900 mb-4">
+              {editingLead ? 'កែប្រែព័ត៌មានអតិថិជន' : 'បន្ថែមអតិថិជនថ្មី'}
+            </h3>
+            <form onSubmit={handleSaveLead} className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">ឈ្មោះអតិថិជន *</label>
                 <input
                   type="text"
-                  placeholder="គម្រោង (ឧ. L Tower 3)"
-                  value={newProject}
-                  onChange={(e) => setNewProject(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-[#B8A390] outline-none"
-                />
-                <input
-                  type="text"
-                  placeholder="លេខបន្ទប់ (ឧ. 12A-04)"
-                  value={newUnit}
-                  onChange={(e) => setNewUnit(e.target.value)}
-                  className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-[#B8A390] outline-none"
+                  required
+                  value={formName}
+                  onChange={(e) => setFormName(e.target.value)}
+                  className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl"
                 />
               </div>
-              <textarea
-                placeholder="កំណត់ចំណាំ..."
-                rows={3}
-                value={newNotes}
-                onChange={(e) => setNewNotes(e.target.value)}
-                className="w-full px-3.5 py-2.5 rounded-xl border border-slate-200 text-sm focus:ring-2 focus:ring-[#B8A390] outline-none"
-              />
-              <div className="flex items-center justify-end gap-2 pt-2">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">លេខទូរស័ព្ទ</label>
+                <input
+                  type="text"
+                  value={formPhone}
+                  onChange={(e) => setFormPhone(e.target.value)}
+                  className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">គម្រោង</label>
+                  <select
+                    value={formProject}
+                    onChange={(e) => setFormProject(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+                  >
+                    {PROJECT_OPTIONS.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">ស្ថានភាព</label>
+                  <select
+                    value={formStatus}
+                    onChange={(e) => setFormStatus(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+                  >
+                    {STATUS_OPTIONS.map((s) => (
+                      <option key={s.value} value={s.value}>
+                        {s.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              {isAdmin && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    បែងចែកឱ្យ Sales
+                  </label>
+                  <select
+                    value={formAssignee}
+                    onChange={(e) => setFormAssignee(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+                  >
+                    <option value="">-- មិនទាន់ចែក (Unassigned) --</option>
+                    {salesTeam.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.full_name || m.email}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">កំណត់ចំណាំ</label>
+                <textarea
+                  rows={3}
+                  value={formNotes}
+                  onChange={(e) => setFormNotes(e.target.value)}
+                  className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-3">
                 <button
                   type="button"
-                  onClick={() => setShowAddModal(false)}
-                  className="px-4 py-2 rounded-xl border border-slate-200 text-sm font-medium text-slate-600 hover:bg-slate-50"
+                  onClick={() => setShowModal(false)}
+                  disabled={saving}
+                  className="px-4 py-2 text-sm border border-slate-200 rounded-xl"
                 >
                   បោះបង់
                 </button>
                 <button
                   type="submit"
-                  className="px-5 py-2 rounded-xl bg-[#B8A390] text-white text-sm font-medium hover:bg-[#A28C78]"
+                  disabled={saving}
+                  className="px-5 py-2 text-sm font-semibold bg-[#b59472] text-white rounded-xl hover:bg-[#a1805f] disabled:opacity-60"
                 >
-                  រក្សាទុក
+                  {saving ? 'កំពុងរក្សាទុក...' : 'រក្សាទុក'}
                 </button>
               </div>
             </form>

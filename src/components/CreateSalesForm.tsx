@@ -1,150 +1,154 @@
 'use client';
 
-import { useState } from 'react';
+import React, { useState } from 'react';
 
-export function CreateSalesForm() {
+interface CreateSalesFormProps {
+  onSuccess?: () => void;
+  onCancel?: () => void;
+}
+
+export function CreateSalesForm({ onSuccess, onCancel }: CreateSalesFormProps) {
   const [fullName, setFullName] = useState('');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const [showPassword, setShowPassword] = useState(false);
-  const [status, setStatus] = useState<{ type: 'success' | 'error'; text: string } | null>(null);
+
   const [loading, setLoading] = useState(false);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [successMsg, setSuccessMsg] = useState<string | null>(null);
 
   const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    setLoading(true);
-    setStatus(null);
+    setErrorMsg(null);
+    setSuccessMsg(null);
 
+    if (!fullName.trim() || !email.trim() || password.length < 6) {
+      setErrorMsg('សូមបំពេញឈ្មោះ អ៊ីមែល និងពាក្យសម្ងាត់យ៉ាងតិច ៦ តួអក្សរ។');
+      return;
+    }
+
+    setLoading(true);
     try {
       const res = await fetch('/api/admin/create-sales', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ fullName, email, password }),
+        body: JSON.stringify({
+          full_name: fullName.trim(),
+          email: email.trim().toLowerCase(),
+          password,
+        }),
       });
 
-      const data = await res.json();
+      const data = await res.json().catch(() => ({}));
 
-      if (res.ok) {
-        setStatus({
-          type: 'success',
-          text: `បង្កើតគណនី Sales សម្រាប់ "${fullName}" បានជោគជ័យ!`,
-        });
-        setFullName('');
-        setEmail('');
-        setPassword('');
-      } else {
-        setStatus({
-          type: 'error',
-          text: data.error || 'មិនអាចបង្កើតគណនីបានទេ សូមពិនិត្យម្តងទៀត។',
-        });
+      if (!res.ok) {
+        setErrorMsg(data?.error || data?.message || 'បរាជ័យក្នុងការបង្កើតគណនី');
+        return;
       }
-    } catch {
-      setStatus({
-        type: 'error',
-        text: 'មានបញ្ហាក្នុងការតភ្ជាប់ទៅកាន់ Server។',
-      });
+
+      setSuccessMsg(`បង្កើតគណនី "${fullName.trim()}" ជោគជ័យ!`);
+      setFullName('');
+      setEmail('');
+      setPassword('');
+      if (onSuccess) onSuccess();
+    } catch (err: any) {
+      setErrorMsg(err?.message || 'fetch failed — សូមពិនិត្យ Server ឬ API route');
     } finally {
       setLoading(false);
     }
   };
 
   return (
-    <div className="bg-white rounded-2xl shadow-sm border border-slate-200 overflow-hidden max-w-lg w-full">
-      <div className="bg-[#0B1528] px-6 py-4 flex items-center gap-3">
-        <div className="w-10 h-10 rounded-xl bg-[#B8A390]/20 text-[#D8C7B7] flex items-center justify-center shrink-0">
-          <svg className="w-5 h-5" fill="none" stroke="currentColor" strokeWidth={2} viewBox="0 0 24 24">
-            <path strokeLinecap="round" strokeLinejoin="round" d="M18 9v3m0 0v3m0-3h3m-3 0h-3m-2-5a4 4 0 11-8 0 4 4 0 018 0zM3 20a6 6 0 0112 0v1H3v-1z" />
-          </svg>
-        </div>
-        <div>
-          <h2 className="text-base font-bold text-white leading-tight">
-            បង្កើតគណនីបុគ្គលិកលក់
-          </h2>
-          <p className="text-xs text-slate-400 mt-0.5">
-            Create New Sales Account (L Tower CRM)
-          </p>
-        </div>
-      </div>
+    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/45 backdrop-blur-[2px] p-4">
+      <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-100 p-6 animate-in fade-in zoom-in-95 duration-150">
+        {/* Title */}
+        <h3 className="text-lg font-bold text-slate-900 mb-4">
+          បង្កើតគណនីបុគ្គលិកលក់
+        </h3>
 
-      <form onSubmit={handleSubmit} className="p-6 space-y-5">
-        {status && (
-          <div
-            className={`px-4 py-3 rounded-xl text-sm font-medium flex items-start gap-2.5 border ${
-              status.type === 'success'
-                ? 'bg-emerald-50 text-emerald-800 border-emerald-200'
-                : 'bg-rose-50 text-rose-800 border-rose-200'
-            }`}
-          >
-            <span className="shrink-0 mt-0.5">
-              {status.type === 'success' ? '✅' : '⚠️'}
-            </span>
-            <span>{status.text}</span>
-          </div>
-        )}
+        <form onSubmit={handleSubmit} className="space-y-3">
+          {/* Error Banner */}
+          {errorMsg && (
+            <div className="px-3.5 py-2.5 rounded-xl bg-red-50 border border-red-200 text-red-700 text-xs font-medium">
+              ⚠️ {errorMsg}
+            </div>
+          )}
 
-        <div className="space-y-1.5">
-          <label className="block text-sm font-semibold text-slate-700">
-            ឈ្មោះពេញ <span className="text-rose-500">*</span>
-          </label>
+          {/* Success Banner */}
+          {successMsg && (
+            <div className="px-3.5 py-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-700 text-xs font-medium">
+              ✅ {successMsg}
+            </div>
+          )}
+
+          {/* Full Name */}
           <input
             type="text"
-            placeholder="ឧ. សុខា (Sokha)"
+            required
+            placeholder="ឈ្មោះបុគ្គលិក *"
             value={fullName}
             onChange={(e) => setFullName(e.target.value)}
-            required
-            className="w-full px-4 py-2.5 text-sm bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#B8A390] transition"
+            className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-200 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#b59472]/35 focus:border-[#b59472] transition"
           />
-        </div>
 
-        <div className="space-y-1.5">
-          <label className="block text-sm font-semibold text-slate-700">
-            អ៊ីមែល (Email) <span className="text-rose-500">*</span>
-          </label>
+          {/* Email */}
           <input
             type="email"
-            placeholder="ឧ. sokha@ltower.com"
+            required
+            placeholder="អ៊ីមែល (Email) *"
             value={email}
             onChange={(e) => setEmail(e.target.value)}
-            required
-            className="w-full px-4 py-2.5 text-sm bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#B8A390] transition"
+            className="w-full px-3.5 py-2.5 text-sm bg-white border border-slate-200 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#b59472]/35 focus:border-[#b59472] transition"
           />
-        </div>
 
-        <div className="space-y-1.5">
-          <label className="block text-sm font-semibold text-slate-700">
-            ពាក្យសម្ងាត់ (Password) <span className="text-rose-500">*</span>
-          </label>
+          {/* Password */}
           <div className="relative">
             <input
               type={showPassword ? 'text' : 'password'}
-              placeholder="យ៉ាងតិច 6 ខ្ទង់"
-              value={password}
-              onChange={(e) => setPassword(e.target.value)}
               required
               minLength={6}
-              className="w-full pl-4 pr-14 py-2.5 text-sm bg-slate-50 border border-slate-300 rounded-xl focus:bg-white focus:outline-none focus:ring-2 focus:ring-[#B8A390] transition"
+              placeholder="ពាក្យសម្ងាត់ (យ៉ាងតិច ៦ តួអក្សរ) *"
+              value={password}
+              onChange={(e) => setPassword(e.target.value)}
+              className="w-full pl-3.5 pr-14 py-2.5 text-sm bg-white border border-slate-200 rounded-xl text-slate-900 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-[#b59472]/35 focus:border-[#b59472] transition"
             />
             <button
               type="button"
-              onClick={() => setShowPassword(!showPassword)}
-              className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-medium text-slate-500 hover:text-slate-800 px-1.5 py-0.5 rounded"
+              onClick={() => setShowPassword((prev) => !prev)}
+              className="absolute right-3 top-1/2 -translate-y-1/2 text-xs font-medium text-slate-500 hover:text-slate-800"
             >
-              {showPassword ? 'លាក់' : 'មើល'}
+              {showPassword ? 'លាក់' : 'បង្ហាញ'}
             </button>
           </div>
-          <p className="text-xs text-slate-500">
-            គណនីថ្មីនឹងទទួលបានសិទ្ធិ <span className="font-semibold text-slate-700">Sales</span> ដោយស្វ័យប្រវត្តិ។
-          </p>
-        </div>
 
-        <button
-          type="submit"
-          disabled={loading}
-          className="w-full bg-[#0B1528] hover:bg-slate-800 text-white font-semibold text-sm py-3 rounded-xl transition flex items-center justify-center gap-2 shadow-sm disabled:opacity-60 cursor-pointer"
-        >
-          {loading ? 'កំពុងបង្កើតគណនី...' : '+ បង្កើតគណនី Sales'}
-        </button>
-      </form>
+          <p className="text-[11px] text-slate-400 px-0.5">
+            គណនីថ្មីនឹងទទួលបានសិទ្ធិ Sales ដោយស្វ័យប្រវត្តិ។
+          </p>
+
+          {/* Bottom Buttons (ដូច Modal បន្ថែមអតិថិជនថ្មី) */}
+          <div className="flex items-center justify-end gap-2.5 pt-3">
+            {onCancel && (
+              <button
+                type="button"
+                onClick={onCancel}
+                disabled={loading}
+                className="px-4 py-2 text-sm font-medium text-slate-700 bg-white border border-slate-200 rounded-xl hover:bg-slate-50 transition disabled:opacity-60"
+              >
+                បោះបង់
+              </button>
+            )}
+            <button
+              type="submit"
+              disabled={loading}
+              className="px-5 py-2 text-sm font-semibold text-white bg-[#b59472] hover:bg-[#a1805f] rounded-xl shadow-sm transition disabled:opacity-60"
+            >
+              {loading ? 'កំពុងរក្សាទុក...' : 'រក្សាទុក'}
+            </button>
+          </div>
+        </form>
+      </div>
     </div>
   );
 }
+
+export default CreateSalesForm;

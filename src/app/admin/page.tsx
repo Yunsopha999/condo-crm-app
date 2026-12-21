@@ -1,450 +1,1117 @@
 'use client';
 
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import Link from 'next/link';
 import { supabase } from '../../lib/supabase';
-import { CreateSalesForm } from '../../components/CreateSalesForm';
-
-interface Profile {
-  id: string;
-  full_name?: string | null;
-  email?: string | null;
-  role?: string | null;
-  created_at?: string;
-}
+import { fetchAllLeads } from '../../lib/fetchAllLeads';
 
 interface Lead {
   id: string;
   name?: string | null;
   phone?: string | null;
   project?: string | null;
-  status?: string | null;
+  source?: string | null;
+  status?: string | null; // new | contacting | viewing | closed | lost
   notes?: string | null;
   assigned_to?: string | null;
   created_at?: string;
 }
 
+interface Profile {
+  id: string;
+  full_name?: string | null;
+  email?: string | null;
+  role?: string | null;
+}
+
+const PROJECT_OPTIONS = ['L Tower 1', 'L Tower 2', 'L Tower 3'];
+const SOURCE_OPTIONS = ['Telegram', 'Facebook Page', 'TikTok', 'Walk-in', 'Referral', 'Website', 'Other'];
+const TABLE_PAGE_SIZE = 100;
+
 const STATUS_OPTIONS = [
-  { value: 'all', label: 'ទាំងអស់' },
-  { value: 'new', label: 'ថ្មី (New)' },
-  { value: 'contacted', label: 'កំពុងទំនាក់ទំនង' },
-  { value: 'viewing', label: 'ណាត់មើលបន្ទប់' },
-  { value: 'closed', label: 'បិទការលក់ (Closed)' },
+  { value: 'new', label: 'ថ្មី (New)', badge: 'bg-amber-50 text-amber-700 border-amber-200' },
+  { value: 'contacting', label: 'កំពុងទំនាក់ទំនង', badge: 'bg-sky-50 text-sky-700 border-sky-200' },
+  { value: 'viewing', label: 'ណាត់មើលបន្ទប់', badge: 'bg-purple-50 text-purple-700 border-purple-200' },
+  { value: 'closed', label: 'បិទការលក់', badge: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
+  { value: 'lost', label: 'បាត់បង់', badge: 'bg-slate-100 text-slate-600 border-slate-200' },
 ];
 
+const getInitials = (name?: string | null, email?: string | null) => {
+  const source = (name || email || 'A').trim();
+  const parts = source.split(/\s+/);
+  if (parts.length >= 2) return (parts[0][0] + parts[1][0]).toUpperCase();
+  return source.slice(0, 2).toUpperCase();
+};
+
+const statusMeta = (status?: string | null) => {
+  const s = (status || 'new').toLowerCase();
+  return STATUS_OPTIONS.find((o) => o.value === s) || STATUS_OPTIONS[0];
+};
+
+const formatDate = (iso?: string | null) => {
+  if (!iso) return '-';
+  try {
+    const d = new Date(iso);
+    return d.toLocaleString('en-GB', {
+      day: '2-digit',
+      month: 'short',
+      year: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return '-';
+  }
+};
+
+// Parse a single CSV line safely (supports quoted fields containing commas)
+const parseCSVLine = (line: string): string[] => {
+  const result: string[] = [];
+  let current = '';
+  let inQuotes = false;
+
+  for (let i = 0; i < line.length; i++) {
+    const char = line[i];
+    if (char === '"') {
+      if (inQuotes && line[i + 1] === '"') {
+        current += '"';
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (char === ',' && !inQuotes) {
+      result.push(current.trim());
+      current = '';
+    } else {
+      current += char;
+    }
+  }
+  result.push(current.trim());
+  return result;
+};
+
 export default function AdminDashboardPage() {
+  const fileInputRef = useRef<HTMLInputElement | null>(null);
+
+  const [adminName, setAdminName] = useState('');
+  const [adminEmail, setAdminEmail] = useState('');
+
   const [leads, setLeads] = useState<Lead[]>([]);
-  const [salesTeam, setSalesTeam] = useState<Profile[]>([]);
+  const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [unitsCount, setUnitsCount] = useState(0);
+
   const [loading, setLoading] = useState(true);
+  const [assigning, setAssigning] = useState(false);
+  const [importing, setImporting] = useState(false);
+  const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
 
-  // Filters
+  // Filters & Pagination
   const [searchQuery, setSearchQuery] = useState('');
+  const [projectFilter, setProjectFilter] = useState('all');
   const [statusFilter, setStatusFilter] = useState('all');
-  const [salesFilter, setSalesFilter] = useState('all');
-  const [showCreateForm, setShowCreateForm] = useState(false);
+  const [assigneeFilter, setAssigneeFilter] = useState('all');
+  const [sourceFilter, setSourceFilter] = useState('all');
+  const [currentPage, setCurrentPage] = useState(1);
 
-  const fetchData = async () => {
+  // Bulk Selection
+  const [selectedIds, setSelectedIds] = useState<string[]>([]);
+  const [bulkSalesId, setBulkSalesId] = useState('');
+  const [bulkBusy, setBulkBusy] = useState(false);
+
+  const flashNotice = (msg: string) => {
+    setNoticeMsg(msg);
+    setTimeout(() => setNoticeMsg(null), 5000);
+  };
+
+  const loadData = async () => {
     setLoading(true);
     setErrorMsg(null);
-    const errors: string[] = [];
-
     try {
-      // ១. ទាញយកបញ្ជី Sales / Profiles ទាំងអស់ (មិនប្រើ order created_at ដើម្បីកុំឱ្យ error)
-      const { data: profilesData, error: profilesError } = await supabase
+      const {
+        data: { user },
+      } = await supabase.auth.getUser();
+
+      if (!user) {
+        window.location.href = '/login';
+        return;
+      }
+
+      setAdminEmail(user.email || '');
+
+      const { data: myProfile } = await supabase
         .from('profiles')
-        .select('*');
+        .select('full_name, role')
+        .eq('id', user.id)
+        .single();
 
-      if (profilesError) {
-        const msg = profilesError.message || JSON.stringify(profilesError);
-        console.warn('Profiles fetch warning:', msg);
-        errors.push(`Profiles: ${msg}`);
-      } else {
-        setSalesTeam(profilesData || []);
+      const role = (myProfile?.role || user.user_metadata?.role || 'sales').toLowerCase();
+      if (role !== 'admin') {
+        window.location.href = '/sales';
+        return;
       }
 
-      // ២. ទាញយក Leads ទាំងអស់
-      const { data: leadsData, error: leadsError } = await supabase
-        .from('leads')
-        .select('*');
+      setAdminName(
+        myProfile?.full_name?.trim() ||
+          user.user_metadata?.full_name?.trim() ||
+          (user.email || '').split('@')[0] ||
+          'Admin'
+      );
 
-      if (leadsError) {
-        const msg = leadsError.message || JSON.stringify(leadsError);
-        console.warn('Leads fetch warning:', msg);
-        errors.push(`Leads: ${msg}`);
-      } else {
-        setLeads(leadsData || []);
-      }
+      // Load ALL leads (bypasses Supabase 1,000-row limit)
+      const leadsData = await fetchAllLeads(supabase);
+      setLeads(leadsData || []);
 
-      if (errors.length > 0) {
-        setErrorMsg(errors.join(' | '));
-      }
+      // Load all profiles
+      const { data: profilesData } = await supabase
+        .from('profiles')
+        .select('id, full_name, email, role')
+        .order('full_name', { ascending: true });
+
+      setProfiles(profilesData || []);
+
+      // Units count
+      const { count } = await supabase
+        .from('units')
+        .select('*', { count: 'exact', head: true });
+      setUnitsCount(count || 0);
+      setSelectedIds([]);
+      setCurrentPage(1);
     } catch (err: any) {
-      setErrorMsg(err?.message || 'មានបញ្ហាបច្ចេកទេសក្នុងការទាញទិន្នន័យ');
+      setErrorMsg(err?.message || 'មានបញ្ហាក្នុងការទាញទិន្នន័យ');
     } finally {
       setLoading(false);
     }
   };
 
   useEffect(() => {
-    fetchData();
+    loadData();
   }, []);
 
-  // បែងចែក ឬផ្ទេរ Lead ឱ្យ Sales
-  const handleAssignLead = async (leadId: string, newSalesId: string) => {
-    const assignedValue = newSalesId === '' ? null : newSalesId;
+  // Reset to page 1 when filters change
+  useEffect(() => {
+    setCurrentPage(1);
+  }, [searchQuery, projectFilter, statusFilter, sourceFilter, assigneeFilter]);
+
+  // Sales team members
+  const salesTeam = useMemo(() => {
+    const onlySales = profiles.filter((p) => (p.role || 'sales').toLowerCase() === 'sales');
+    return onlySales.length > 0 ? onlySales : profiles;
+  }, [profiles]);
+
+  // Overall KPIs & Funnel
+  const funnel = useMemo(() => {
+    const total = leads.length;
+    const contacting = leads.filter((l) =>
+      ['contacting', 'viewing', 'closed'].includes((l.status || '').toLowerCase())
+    ).length;
+    const viewing = leads.filter((l) =>
+      ['viewing', 'closed'].includes((l.status || '').toLowerCase())
+    ).length;
+    const closed = leads.filter((l) => (l.status || '').toLowerCase() === 'closed').length;
+    const unassigned = leads.filter((l) => !l.assigned_to).length;
+
+    const pct = (val: number) => (total === 0 ? 0 : Math.round((val / total) * 100));
+
+    return {
+      total,
+      contacting,
+      viewing,
+      closed,
+      unassigned,
+      contactingPct: pct(contacting),
+      viewingPct: pct(viewing),
+      closedPct: pct(closed),
+    };
+  }, [leads]);
+
+  // Sales Leaderboard
+  const leaderboard = useMemo(() => {
+    return salesTeam
+      .map((member) => {
+        const myLeads = leads.filter((l) => l.assigned_to === member.id);
+        const total = myLeads.length;
+        const viewing = myLeads.filter((l) => (l.status || '').toLowerCase() === 'viewing').length;
+        const closed = myLeads.filter((l) => (l.status || '').toLowerCase() === 'closed').length;
+        const rate = total === 0 ? 0 : Math.round((closed / total) * 100);
+        return {
+          ...member,
+          displayName: member.full_name || member.email?.split('@')[0] || 'Sales',
+          total,
+          viewing,
+          closed,
+          rate,
+        };
+      })
+      .sort((a, b) => b.closed - a.closed || b.rate - a.rate || b.total - a.total);
+  }, [salesTeam, leads]);
+
+  // Filtered Leads
+  const filteredLeads = useMemo(() => {
+    return leads.filter((l) => {
+      const q = searchQuery.toLowerCase().trim();
+      const matchSearch =
+        !q ||
+        (l.name || '').toLowerCase().includes(q) ||
+        (l.phone || '').toLowerCase().includes(q) ||
+        (l.project || '').toLowerCase().includes(q) ||
+        (l.source || '').toLowerCase().includes(q);
+      const matchProject = projectFilter === 'all' || l.project === projectFilter;
+      const matchStatus =
+        statusFilter === 'all' || (l.status || 'new').toLowerCase() === statusFilter;
+      const matchSource =
+        sourceFilter === 'all' || (l.source || 'Other') === sourceFilter;
+      const matchAssignee =
+        assigneeFilter === 'all'
+          ? true
+          : assigneeFilter === 'unassigned'
+          ? !l.assigned_to
+          : l.assigned_to === assigneeFilter;
+      return matchSearch && matchProject && matchStatus && matchSource && matchAssignee;
+    });
+  }, [leads, searchQuery, projectFilter, statusFilter, sourceFilter, assigneeFilter]);
+
+  // Paginated Leads for fast table rendering
+  const totalPages = Math.max(1, Math.ceil(filteredLeads.length / TABLE_PAGE_SIZE));
+  const paginatedLeads = useMemo(() => {
+    const start = (currentPage - 1) * TABLE_PAGE_SIZE;
+    return filteredLeads.slice(start, start + TABLE_PAGE_SIZE);
+  }, [filteredLeads, currentPage]);
+
+  // Checkbox selection helpers (for current page)
+  const allPageSelected =
+    paginatedLeads.length > 0 && paginatedLeads.every((l) => selectedIds.includes(l.id));
+
+  const toggleSelectAll = () => {
+    if (allPageSelected) {
+      const pageSet = new Set(paginatedLeads.map((l) => l.id));
+      setSelectedIds((prev) => prev.filter((id) => !pageSet.has(id)));
+    } else {
+      const merged = new Set([...selectedIds, ...paginatedLeads.map((l) => l.id)]);
+      setSelectedIds(Array.from(merged));
+    }
+  };
+
+  const toggleSelectOne = (id: string) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id]
+    );
+  };
+
+  // Single Assign
+  const handleAssignLead = async (leadId: string, newAssigneeId: string) => {
+    const val = newAssigneeId || null;
     const { error } = await supabase
       .from('leads')
-      .update({ assigned_to: assignedValue })
+      .update({ assigned_to: val })
       .eq('id', leadId);
 
     if (error) {
-      alert(`បរាជ័យក្នុងការបែងចែក Lead: ${error.message}`);
+      alert(`មិនអាចបែងចែក Lead បានទេ: ${error.message}`);
       return;
     }
 
     setLeads((prev) =>
-      prev.map((lead) =>
-        lead.id === leadId ? { ...lead, assigned_to: assignedValue } : lead
-      )
+      prev.map((l) => (l.id === leadId ? { ...l, assigned_to: val } : l))
     );
+    flashNotice('✅ បានបែងចែក Lead រួចរាល់!');
   };
 
-  // ប្ដូរ Status របស់ Lead
-  const handleStatusChange = async (leadId: string, newStatus: string) => {
-    const { error } = await supabase
-      .from('leads')
-      .update({ status: newStatus })
-      .eq('id', leadId);
-
-    if (error) {
-      alert(`បរាជ័យក្នុងការកែប្រែស្ថានភាព: ${error.message}`);
+  // Bulk Assign
+  const handleBulkAssign = async () => {
+    if (selectedIds.length === 0) return;
+    if (!bulkSalesId) {
+      alert('សូមជ្រើសរើសបុគ្គលិក Sales ជាមុនសិន!');
       return;
     }
+    setBulkBusy(true);
+    try {
+      const targetAssignee = bulkSalesId === '__unassigned__' ? null : bulkSalesId;
+      const { error } = await supabase
+        .from('leads')
+        .update({ assigned_to: targetAssignee })
+        .in('id', selectedIds);
 
-    setLeads((prev) =>
-      prev.map((lead) =>
-        lead.id === leadId ? { ...lead, status: newStatus } : lead
-      )
-    );
+      if (error) {
+        alert(`បរាជ័យក្នុងការផ្ទេរ Lead: ${error.message}`);
+        return;
+      }
+
+      setLeads((prev) =>
+        prev.map((l) =>
+          selectedIds.includes(l.id) ? { ...l, assigned_to: targetAssignee } : l
+        )
+      );
+      flashNotice(`✅ បានផ្ទេរ Leads ចំនួន ${selectedIds.length} នាក់រួចរាល់!`);
+      setSelectedIds([]);
+      setBulkSalesId('');
+    } finally {
+      setBulkBusy(false);
+    }
   };
 
-  // លុប Lead
-  const handleDeleteLead = async (leadId: string) => {
-    if (!confirm('តើបងពិតជាចង់លុបអតិថិជននេះមែនទេ?')) return;
-
-    const { error } = await supabase.from('leads').delete().eq('id', leadId);
+  // Single Delete
+  const handleDeleteLead = async (lead: Lead) => {
+    if (!confirm(`តើបងពិតជាចង់លុប Lead "${lead.name || lead.phone || 'នេះ'}" មែនទេ?`)) {
+      return;
+    }
+    const { error } = await supabase.from('leads').delete().eq('id', lead.id);
     if (error) {
       alert(`មិនអាចលុបបានទេ: ${error.message}`);
       return;
     }
-    setLeads((prev) => prev.filter((l) => l.id !== leadId));
+    setLeads((prev) => prev.filter((l) => l.id !== lead.id));
+    setSelectedIds((prev) => prev.filter((id) => id !== lead.id));
+    flashNotice(`✅ បានលុប Lead "${lead.name || 'នេះ'}" រួចរាល់!`);
   };
 
-  // ច្រោះ (Filter) Leads
-  const filteredLeads = useMemo(() => {
-    return leads.filter((lead) => {
-      const q = searchQuery.toLowerCase().trim();
-      const matchSearch =
-        !q ||
-        (lead.name || '').toLowerCase().includes(q) ||
-        (lead.phone || '').toLowerCase().includes(q) ||
-        (lead.project || '').toLowerCase().includes(q) ||
-        (lead.notes || '').toLowerCase().includes(q);
+  // Bulk Delete
+  const handleBulkDelete = async () => {
+    if (selectedIds.length === 0) return;
+    if (!confirm(`តើបងពិតជាចង់លុប Leads ចំនួន ${selectedIds.length} នាក់មែនទេ?`)) {
+      return;
+    }
+    setBulkBusy(true);
+    try {
+      const { error } = await supabase.from('leads').delete().in('id', selectedIds);
+      if (error) {
+        alert(`មិនអាចលុបបានទេ: ${error.message}`);
+        return;
+      }
+      setLeads((prev) => prev.filter((l) => !selectedIds.includes(l.id)));
+      flashNotice(`✅ បានលុប Leads ចំនួន ${selectedIds.length} នាក់រួចរាល់!`);
+      setSelectedIds([]);
+    } finally {
+      setBulkBusy(false);
+    }
+  };
 
-      const matchStatus =
-        statusFilter === 'all' ||
-        (lead.status || 'new').toLowerCase() === statusFilter;
+  // Auto-Assign (Round-Robin)
+  const handleAutoAssign = async () => {
+    const unassignedLeads = leads.filter((l) => !l.assigned_to);
+    if (unassignedLeads.length === 0) {
+      flashNotice('🎉 មិនមាន Lead ដែលមិនទាន់ចែក (Unassigned) ទេ!');
+      return;
+    }
+    if (salesTeam.length === 0) {
+      alert('មិនមានគណនី Sales ក្នុងប្រព័ន្ធទេ។');
+      return;
+    }
+    if (
+      !confirm(
+        `តើបងចង់បែងចែក Lead ចំនួន ${unassignedLeads.length} នាក់ ទៅឱ្យក្រុម Sales ទាំង ${salesTeam.length} នាក់ ដោយស្មើភាពគ្នា (Round-Robin) មែនទេ?`
+      )
+    ) {
+      return;
+    }
 
-      const matchSales =
-        salesFilter === 'all' ||
-        (salesFilter === 'unassigned' && !lead.assigned_to) ||
-        lead.assigned_to === salesFilter;
+    setAssigning(true);
+    try {
+      // Group IDs by sales member for fast bulk updates
+      const buckets: Record<string, string[]> = {};
+      salesTeam.forEach((m) => (buckets[m.id] = []));
+      unassignedLeads.forEach((lead, i) => {
+        const member = salesTeam[i % salesTeam.length];
+        buckets[member.id].push(lead.id);
+      });
 
-      return matchSearch && matchStatus && matchSales;
-    });
-  }, [leads, searchQuery, statusFilter, salesFilter]);
+      const CHUNK = 500;
+      for (const memberId of Object.keys(buckets)) {
+        const ids = buckets[memberId];
+        for (let i = 0; i < ids.length; i += CHUNK) {
+          await supabase
+            .from('leads')
+            .update({ assigned_to: memberId })
+            .in('id', ids.slice(i, i + CHUNK));
+        }
+      }
 
-  // Export CSV
+      flashNotice(
+        `✅ បានបែងចែក ${unassignedLeads.length} Leads ទៅឱ្យក្រុម Sales ដោយស្វ័យប្រវត្តិរួចរាល់!`
+      );
+      loadData();
+    } catch (err: any) {
+      alert(`Error: ${err?.message}`);
+    } finally {
+      setAssigning(false);
+    }
+  };
+
+  // Import CSV Leads (Batch insert + Auto-Assign by email)
+  const handleImportCSV = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    const file = e.target.files?.[0];
+    if (!file) return;
+    setImporting(true);
+    try {
+      const text = await file.text();
+      const lines = text
+        .replace(/^\uFEFF/, '')
+        .split(/\r?\n/)
+        .map((l) => l.trim())
+        .filter(Boolean);
+
+      if (lines.length < 2) {
+        alert('ឯកសារ CSV មិនមានទិន្នន័យគ្រប់គ្រាន់ទេ។');
+        return;
+      }
+
+      const headers = parseCSVLine(lines[0]).map((h) =>
+        h.replace(/^\uFEFF/, '').replace(/^"|"$/g, '').trim().toLowerCase()
+      );
+
+      let autoAssignedCount = 0;
+
+      const rowsToInsert = lines
+        .slice(1)
+        .map((line) => {
+          const cols = parseCSVLine(line);
+          const obj: Record<string, any> = {};
+          headers.forEach((h, i) => {
+            obj[h] = (cols[i] ?? '').replace(/^"|"$/g, '').trim();
+          });
+
+          const rawStatus = (obj.status || 'new').toLowerCase();
+          const safeStatus = ['new', 'contacting', 'viewing', 'closed', 'lost'].includes(rawStatus)
+            ? rawStatus
+            : 'new';
+
+          let salesEmail = (
+            obj.assigned_to_email ||
+            obj.sales_email ||
+            obj.email ||
+            ''
+          ).toLowerCase().trim();
+
+          // Handle Bormey email typo compatibility
+          if (salesEmail === 'bormeyltower@gmail.com') {
+            const hasDoubleR = profiles.some(
+              (p) => (p.email || '').toLowerCase().trim() === 'borrmeyltower@gmail.com'
+            );
+            if (hasDoubleR) salesEmail = 'borrmeyltower@gmail.com';
+          }
+
+          const matchedRep = salesEmail
+            ? profiles.find((p) => (p.email || '').toLowerCase().trim() === salesEmail)
+            : null;
+
+          if (matchedRep) autoAssignedCount++;
+
+          const phoneVal = (obj.phone || obj.phone_number || '').trim() || 'N/A';
+
+          return {
+            name: obj.name || obj.full_name || obj.customer_name || 'No Name',
+            phone: phoneVal,
+            project: obj.project || 'L Tower 1',
+            source: obj.source || 'Facebook Page',
+            status: safeStatus,
+            notes: obj.notes || null,
+            assigned_to: matchedRep ? matchedRep.id : null,
+          };
+        })
+        .filter((r) => r.name !== 'No Name' || r.phone !== 'N/A');
+
+      if (rowsToInsert.length === 0) {
+        alert('រកមិនឃើញ column name ឬ phone ក្នុងឯកសារ CSV ទេ។');
+        return;
+      }
+
+      // Insert in batches of 500 to avoid Supabase payload/timeout limits
+      const BATCH_SIZE = 500;
+      for (let i = 0; i < rowsToInsert.length; i += BATCH_SIZE) {
+        const batch = rowsToInsert.slice(i, i + BATCH_SIZE);
+        const { error } = await supabase.from('leads').insert(batch);
+        if (error) {
+          alert(`បរាជ័យក្នុងការ Import CSV (ជួរ ${i + 1}): ${error.message}`);
+          return;
+        }
+      }
+
+      if (autoAssignedCount > 0) {
+        flashNotice(
+          `✅ បាន Import Leads ថ្មីចំនួន ${rowsToInsert.length} នាក់ (បែងចែកចូលគណនី Sales ដោយស្វ័យប្រវត្តិ ${autoAssignedCount} នាក់)!`
+        );
+      } else {
+        flashNotice(`✅ បាន Import Leads ថ្មីចំនួន ${rowsToInsert.length} នាក់ជោគជ័យ!`);
+      }
+      loadData();
+    } catch (err: any) {
+      alert(`Error Import CSV: ${err?.message}`);
+    } finally {
+      setImporting(false);
+      if (fileInputRef.current) fileInputRef.current.value = '';
+    }
+  };
+
+  // Export Leads CSV
   const handleExportCSV = () => {
-    const headers = [
-      'ឈ្មោះ',
-      'លេខទូរស័ព្ទ',
-      'គម្រោង',
-      'ស្ថានភាព',
-      'អ្នកទទួលបន្ទុក',
-      'កំណត់ចំណាំ',
-    ];
-    const rows = filteredLeads.map((lead) => {
-      const owner = salesTeam.find((s) => s.id === lead.assigned_to);
-      return [
-        `"${(lead.name || '').replace(/"/g, '""')}"`,
-        `"${(lead.phone || '').replace(/"/g, '""')}"`,
-        `"${(lead.project || '').replace(/"/g, '""')}"`,
-        `"${lead.status || 'new'}"`,
-        `"${owner?.full_name || owner?.email || 'មិនទាន់ចែក'}"`,
-        `"${(lead.notes || '').replace(/"/g, '""')}"`,
-      ].join(',');
-    });
-
-    const csvContent =
-      'data:text/csv;charset=utf-8,\uFEFF' +
-      [headers.join(','), ...rows].join('\n');
-    const link = document.createElement('a');
-    link.href = encodeURI(csvContent);
-    link.download = `ltower-leads-${new Date().toISOString().slice(0, 10)}.csv`;
-    link.click();
+    const headers = ['name', 'phone', 'project', 'source', 'status', 'assigned_to', 'created_at', 'notes'];
+    const escapeCell = (val: any) => {
+      const str = String(val ?? '');
+      if (str.includes(',') || str.includes('"') || str.includes('\n')) {
+        return `"${str.replace(/"/g, '""')}"`;
+      }
+      return str;
+    };
+    const rows = filteredLeads.map((l) =>
+      headers
+        .map((h) => {
+          if (h === 'assigned_to') {
+            const rep = profiles.find((p) => p.id === l.assigned_to);
+            return escapeCell(rep?.full_name || rep?.email || 'Unassigned');
+          }
+          if (h === 'created_at') {
+            return escapeCell(formatDate(l.created_at));
+          }
+          return escapeCell((l as any)[h]);
+        })
+        .join(',')
+    );
+    const csvContent = '\uFEFF' + [headers.join(','), ...rows].join('\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = `ltower-leads-${new Date().toISOString().slice(0, 10)}.csv`;
+    a.click();
+    URL.revokeObjectURL(url);
+    flashNotice(`✅ បាន Export ${filteredLeads.length} Leads ចេញជា CSV!`);
   };
-
-  // គណនាស្ថិតិ
-  const unassignedCount = leads.filter((l) => !l.assigned_to).length;
-  const closedCount = leads.filter((l) => l.status === 'closed').length;
 
   return (
-    <div className="min-h-screen bg-[#f8f9fb] p-4 md:p-8 text-slate-800">
-      <div className="max-w-7xl mx-auto space-y-6">
-        {/* Header */}
-        <div className="flex flex-col md:flex-row md:items-center md:justify-between gap-4">
-          <div>
-            <h1 className="text-2xl font-bold text-slate-900">Admin Dashboard</h1>
-            <p className="text-sm text-slate-500">
-              គ្រប់គ្រង Leads ទាំងអស់ និងក្រុម Sales របស់ L Tower CRM
-            </p>
-          </div>
-          <div className="flex flex-wrap gap-2">
-            <button
-              onClick={fetchData}
-              className="px-4 py-2 text-sm font-medium bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition"
-            >
-              ↻ ផ្ទុកឡើងវិញ
-            </button>
-            <button
-              onClick={handleExportCSV}
-              className="px-4 py-2 text-sm font-medium bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition"
-            >
-              ↓ Export CSV
-            </button>
-            <button
-              onClick={() => setShowCreateForm((prev) => !prev)}
-              className="px-4 py-2 text-sm font-medium bg-[#b59472] text-white rounded-lg hover:opacity-90 transition shadow-sm"
-            >
-              {showCreateForm ? 'បិទទម្រង់បង្កើត Sales' : '+ បង្កើតគណនី Sales ថ្មី'}
-            </button>
+    <div className="min-h-screen bg-[#f4f6f9] flex flex-col lg:flex-row text-slate-800">
+      {/* Sidebar */}
+      <aside className="w-full lg:w-64 bg-[#0f172a] text-slate-200 flex-shrink-0 flex flex-col lg:sticky lg:top-0 lg:h-screen">
+        <div className="p-4 border-b border-slate-800/80 flex items-center gap-3">
+          <img
+            src="/ltower-logo.jpg"
+            alt="L Tower Logo"
+            className="w-10 h-10 rounded-xl object-cover border border-[#b59472]/50 shadow-sm bg-white"
+          />
+          <div className="min-w-0">
+            <p className="font-bold text-white tracking-wide text-sm truncate">L TOWER CRM</p>
+            <p className="text-[10px] text-[#d6b99a] uppercase tracking-wider">Admin Dashboard</p>
           </div>
         </div>
 
-        {/* Error Alert */}
-        {errorMsg && (
-          <div className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-xl text-sm">
-            <strong>⚠️ ព័ត៌មានបច្ចេកទេសពី Supabase៖</strong> {errorMsg}
-          </div>
-        )}
+        <nav className="p-3 space-y-1 flex-1 overflow-y-auto">
+          <p className="px-3 pt-1 pb-1.5 text-[11px] font-bold text-[#d6b99a] uppercase tracking-wider">
+            ម៉ឺនុយគ្រប់គ្រង
+          </p>
+          <Link
+            href="/admin"
+            className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[#b59472]/20 text-[#f1dcc3] font-medium text-sm border border-[#b59472]/30"
+          >
+            <span className="flex items-center gap-3">
+              <span>📊</span>
+              <span>Admin Dashboard</span>
+            </span>
+            <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-slate-800 text-[#d6b99a]">
+              {leads.length}
+            </span>
+          </Link>
+          <Link
+            href="/sales"
+            className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl hover:bg-slate-800/80 text-slate-300 text-sm transition"
+          >
+            <span>👥</span>
+            <span>Sales Workspace</span>
+          </Link>
+          <Link
+            href="/units"
+            className="flex items-center justify-between px-3.5 py-2.5 rounded-xl hover:bg-slate-800/80 text-slate-300 text-sm transition"
+          >
+            <span className="flex items-center gap-3">
+              <span>🏢</span>
+              <span>បញ្ជីបន្ទប់ (Units)</span>
+            </span>
+            <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-slate-800 text-emerald-300">
+              {unitsCount}
+            </span>
+          </Link>
+        </nav>
 
-        {/* Create Sales Form Panel */}
-        {showCreateForm && (
-          <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
-            <h2 className="text-lg font-semibold mb-4">បង្កើតគណនី Sales ថ្មី</h2>
-            <CreateSalesForm />
-          </div>
-        )}
-
-        {/* KPI Summary Cards */}
-        <div className="grid grid-cols-2 lg:grid-cols-4 gap-4">
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-            <p className="text-xs text-slate-500 font-medium">Leads សរុប</p>
-            <p className="text-3xl font-bold text-slate-900 mt-1">{leads.length}</p>
-          </div>
-          <div className="bg-white p-5 rounded-2xl border border-amber-200 shadow-sm">
-            <p className="text-xs text-amber-600 font-medium">
-              មិនទាន់បែងចែក (Unassigned)
-            </p>
-            <p className="text-3xl font-bold text-amber-600 mt-1">
-              {unassignedCount}
-            </p>
-          </div>
-          <div className="bg-white p-5 rounded-2xl border border-slate-200 shadow-sm">
-            <p className="text-xs text-slate-500 font-medium">សមាជិកក្រុម Sales</p>
-            <p className="text-3xl font-bold text-slate-900 mt-1">
-              {salesTeam.length}
-            </p>
-          </div>
-          <div className="bg-white p-5 rounded-2xl border border-emerald-200 shadow-sm">
-            <p className="text-xs text-emerald-600 font-medium">
-              បិទការលក់បាន (Closed)
-            </p>
-            <p className="text-3xl font-bold text-emerald-600 mt-1">
-              {closedCount}
-            </p>
-          </div>
-        </div>
-
-        {/* Sales Team Visibility Section */}
-        <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-sm">
-          <div className="flex items-center justify-between mb-4">
-            <h2 className="text-lg font-semibold text-slate-900">
-              បញ្ជីគណនីក្រុម Sales ({salesTeam.length})
-            </h2>
-          </div>
-          {salesTeam.length === 0 ? (
-            <div className="p-6 text-center bg-slate-50 rounded-xl border border-dashed border-slate-200 text-sm text-slate-500">
-              មិនទាន់មានទិន្នន័យក្នុងតារាង <code>profiles</code> ទេ។
+        <div className="p-3 border-t border-slate-800/80 space-y-2 flex-shrink-0 bg-[#0f172a]">
+          <div className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl bg-slate-800/60">
+            <div className="w-8 h-8 rounded-full bg-[#b59472] text-white flex items-center justify-center font-bold text-xs flex-shrink-0">
+              {getInitials(adminName, adminEmail)}
             </div>
-          ) : (
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-              {salesTeam.map((member) => {
-                const count = leads.filter(
-                  (l) => l.assigned_to === member.id
-                ).length;
-                return (
-                  <div
-                    key={member.id}
-                    className="p-4 rounded-xl border border-slate-100 bg-slate-50/80 flex items-center justify-between hover:border-[#b59472]/50 transition"
-                  >
-                    <div className="min-w-0">
-                      <p className="font-semibold text-sm text-slate-900 truncate">
-                        {member.full_name || 'គ្មានឈ្មោះ'}
-                      </p>
-                      <p className="text-xs text-slate-500 truncate">
-                        {member.email || member.id}
-                      </p>
-                      <span className="inline-block mt-1.5 px-2 py-0.5 text-[10px] font-medium rounded-full bg-slate-200 text-slate-700 uppercase">
-                        {member.role || 'sales'}
-                      </span>
-                    </div>
-                    <div className="text-right pl-2">
-                      <p className="text-xl font-bold text-slate-900">{count}</p>
-                      <p className="text-[10px] text-slate-500">Leads</p>
-                    </div>
-                  </div>
-                );
-              })}
+            <div className="min-w-0 flex-1">
+              <p className="text-xs font-bold text-white truncate">{adminName || 'Admin'}</p>
+              <p className="text-[10px] text-slate-400 truncate">{adminEmail}</p>
+            </div>
+            <span className="px-1.5 py-0.5 text-[9px] font-bold rounded bg-emerald-500/20 text-emerald-300 uppercase">
+              admin
+            </span>
+          </div>
+
+          <button
+            type="button"
+            onClick={async () => {
+              await supabase.auth.signOut();
+              window.location.href = '/login';
+            }}
+            className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-red-300 hover:text-red-200 hover:bg-red-500/15 border border-slate-700/80 rounded-xl transition"
+          >
+            <span>🚪</span>
+            <span>ចាកចេញ (Logout)</span>
+          </button>
+        </div>
+      </aside>
+
+      {/* Main Content */}
+      <main className="flex-1 p-4 md:p-7 overflow-x-hidden">
+        <div className="max-w-7xl mx-auto space-y-5">
+          {/* Header */}
+          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm">
+            <div>
+              <h1 className="text-2xl font-bold text-slate-900">
+                Admin Dashboard &amp; Leads Control
+              </h1>
+              <p className="text-xs text-slate-500 mt-0.5">
+                Import/Export CSV (Auto-Assign តាម Email), Bulk Assign, Lead Source &amp; Sales Leaderboard ({salesTeam.length} នាក់)
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              <input
+                ref={fileInputRef}
+                type="file"
+                accept=".csv"
+                onChange={handleImportCSV}
+                className="hidden"
+              />
+              <button
+                type="button"
+                disabled={importing}
+                onClick={() => fileInputRef.current?.click()}
+                className="px-3.5 py-2 text-xs font-semibold bg-slate-50 border border-slate-200 text-slate-700 rounded-xl hover:bg-slate-100 transition disabled:opacity-60"
+              >
+                {importing ? 'កំពុង Import...' : '↑ Import CSV'}
+              </button>
+              <button
+                type="button"
+                onClick={handleExportCSV}
+                className="px-3.5 py-2 text-xs font-semibold bg-slate-50 border border-slate-200 text-slate-700 rounded-xl hover:bg-slate-100 transition"
+              >
+                ↓ Export CSV
+              </button>
+              <button
+                type="button"
+                disabled={assigning || funnel.unassigned === 0}
+                onClick={handleAutoAssign}
+                className="px-4 py-2 text-xs font-semibold bg-[#0f172a] text-[#f1dcc3] rounded-xl hover:bg-slate-800 transition disabled:opacity-50"
+              >
+                {assigning ? 'កំពុងបែងចែក...' : `⚡ Auto-Assign (${funnel.unassigned})`}
+              </button>
+              <button
+                type="button"
+                onClick={loadData}
+                className="px-3.5 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-xl hover:bg-slate-100 transition"
+              >
+                ↻ ផ្ទុកឡើងវិញ
+              </button>
+            </div>
+          </div>
+
+          {noticeMsg && (
+            <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-2xl text-sm font-medium">
+              {noticeMsg}
             </div>
           )}
-        </div>
 
-        {/* Leads Management Table */}
-        <div className="bg-white rounded-2xl border border-slate-200 shadow-sm overflow-hidden">
-          <div className="p-4 border-b border-slate-100 flex flex-col md:flex-row gap-3">
-            <input
-              type="text"
-              placeholder="ស្វែងរកឈ្មោះ លេខទូរស័ព្ទ គម្រោង..."
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              className="flex-1 px-3 py-2 text-sm border border-slate-200 rounded-lg focus:outline-none focus:ring-2 focus:ring-[#b59472]/40"
-            />
-            <select
-              value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
-              className="px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
-            >
-              {STATUS_OPTIONS.map((opt) => (
-                <option key={opt.value} value={opt.value}>
-                  {opt.label}
-                </option>
-              ))}
-            </select>
-            <select
-              value={salesFilter}
-              onChange={(e) => setSalesFilter(e.target.value)}
-              className="px-3 py-2 text-sm border border-slate-200 rounded-lg bg-white"
-            >
-              <option value="all">Sales ទាំងអស់</option>
-              <option value="unassigned">មិនទាន់បែងចែក</option>
-              {salesTeam.map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.full_name || s.email}
-                </option>
-              ))}
-            </select>
+          {errorMsg && (
+            <div className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-2xl text-sm">
+              <strong>⚠️ ព័ត៌មានបច្ចេកទេស៖</strong> {errorMsg}
+            </div>
+          )}
+
+          {/* Top KPI Summary */}
+          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+            <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm">
+              <p className="text-[11px] text-slate-500">Leads សរុប</p>
+              <p className="text-2xl font-bold text-slate-900 mt-1">{funnel.total.toLocaleString()}</p>
+            </div>
+            <div className="bg-white p-4 rounded-2xl border border-amber-200/80 shadow-sm">
+              <p className="text-[11px] text-amber-700">មិនទាន់ចែក (Unassigned)</p>
+              <p className="text-2xl font-bold text-amber-600 mt-1">{funnel.unassigned.toLocaleString()}</p>
+            </div>
+            <div className="bg-white p-4 rounded-2xl border border-purple-200/80 shadow-sm">
+              <p className="text-[11px] text-purple-700">ណាត់មើលបន្ទប់</p>
+              <p className="text-2xl font-bold text-purple-600 mt-1">{funnel.viewing.toLocaleString()}</p>
+            </div>
+            <div className="bg-white p-4 rounded-2xl border border-emerald-200/80 shadow-sm">
+              <p className="text-[11px] text-emerald-700">បិទការលក់បាន</p>
+              <p className="text-2xl font-bold text-emerald-600 mt-1">{funnel.closed.toLocaleString()}</p>
+            </div>
+            <div className="bg-white p-4 rounded-2xl border border-[#b59472]/50 shadow-sm col-span-2 md:col-span-1">
+              <p className="text-[11px] text-[#9c7954]">Conversion Rate</p>
+              <p className="text-2xl font-bold text-[#9c7954] mt-1">{funnel.closedPct}%</p>
+            </div>
           </div>
 
-          <div className="overflow-x-auto">
-            <table className="w-full text-sm text-left">
-              <thead className="bg-slate-50 text-slate-600 border-b border-slate-200">
-                <tr>
-                  <th className="px-4 py-3 font-medium">អតិថិជន</th>
-                  <th className="px-4 py-3 font-medium">លេខទូរស័ព្ទ</th>
-                  <th className="px-4 py-3 font-medium">គម្រោង</th>
-                  <th className="px-4 py-3 font-medium">ស្ថានភាព</th>
-                  <th className="px-4 py-3 font-medium">បែងចែកឱ្យ Sales</th>
-                  <th className="px-4 py-3 font-medium text-right">សកម្មភាព</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-slate-100">
-                {loading ? (
-                  <tr>
-                    <td
-                      colSpan={6}
-                      className="px-4 py-10 text-center text-slate-400"
-                    >
-                      កំពុងទាញទិន្នន័យ...
-                    </td>
-                  </tr>
-                ) : filteredLeads.length === 0 ? (
-                  <tr>
-                    <td
-                      colSpan={6}
-                      className="px-4 py-10 text-center text-slate-400"
-                    >
-                      មិនមានទិន្នន័យអតិថិជនទេ។
-                    </td>
-                  </tr>
-                ) : (
-                  filteredLeads.map((lead) => (
-                    <tr key={lead.id} className="hover:bg-slate-50/70 transition">
-                      <td className="px-4 py-3 font-medium text-slate-900">
-                        {lead.name || '-'}
-                      </td>
-                      <td className="px-4 py-3">{lead.phone || '-'}</td>
-                      <td className="px-4 py-3">{lead.project || '-'}</td>
-                      <td className="px-4 py-3">
-                        <select
-                          value={lead.status || 'new'}
-                          onChange={(e) =>
-                            handleStatusChange(lead.id, e.target.value)
-                          }
-                          className="px-2 py-1 text-xs border border-slate-200 rounded-md bg-white"
-                        >
-                          {STATUS_OPTIONS.filter((o) => o.value !== 'all').map(
-                            (opt) => (
-                              <option key={opt.value} value={opt.value}>
-                                {opt.label}
-                              </option>
-                            )
-                          )}
-                        </select>
-                      </td>
-                      <td className="px-4 py-3">
-                        <select
-                          value={lead.assigned_to || ''}
-                          onChange={(e) =>
-                            handleAssignLead(lead.id, e.target.value)
-                          }
-                          className="px-2 py-1 text-xs border border-slate-200 rounded-md bg-white"
-                        >
-                          <option value="">-- មិនទាន់ចែក --</option>
-                          {salesTeam.map((s) => (
-                            <option key={s.id} value={s.id}>
-                              {s.full_name || s.email}
-                            </option>
-                          ))}
-                        </select>
-                      </td>
-                      <td className="px-4 py-3 text-right">
-                        <button
-                          onClick={() => handleDeleteLead(lead.id)}
-                          className="text-xs font-medium text-red-600 hover:underline"
-                        >
-                          លុប
-                        </button>
-                      </td>
-                    </tr>
-                  ))
-                )}
-              </tbody>
-            </table>
+          {/* Conversion Funnel & Sales Leaderboard */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-5 space-y-4">
+              <div>
+                <h2 className="font-bold text-slate-900 text-sm">📈 Conversion Funnel</h2>
+                <p className="text-xs text-slate-500 mt-0.5">លំហូរពី Lead ថ្មី រហូតដល់បិទការលក់</p>
+              </div>
+              <div className="space-y-3">
+                <div>
+                  <div className="flex justify-between text-xs font-medium mb-1">
+                    <span className="text-slate-700">Leads សរុប</span>
+                    <span className="font-bold text-slate-900">{funnel.total.toLocaleString()} (100%)</span>
+                  </div>
+                  <div className="w-full h-3 rounded-full bg-slate-100 overflow-hidden">
+                    <div className="h-full bg-[#0f172a] rounded-full" style={{ width: '100%' }} />
+                  </div>
+                </div>
+                <div>
+                  <div className="flex justify-between text-xs font-medium mb-1">
+                    <span className="text-sky-700">បានទាក់ទង (Contacted+)</span>
+                    <span className="font-bold text-sky-700">
+                      {funnel.contacting.toLocaleString()} ({funnel.contactingPct}%)
+                    </span>
+                  </div>
+                  <div className="w-full h-3 rounded-full bg-sky-50 overflow-hidden">
+                    <div className="h-full bg-sky-500 rounded-full" style={{ width: `${funnel.contactingPct}%` }} />
+                  </div>
+                </div>
+                <div>
+                  <div className="flex justify-between text-xs font-medium mb-1">
+                    <span className="text-purple-700">ណាត់មើលបន្ទប់ (Viewing+)</span>
+                    <span className="font-bold text-purple-700">
+                      {funnel.viewing.toLocaleString()} ({funnel.viewingPct}%)
+                    </span>
+                  </div>
+                  <div className="w-full h-3 rounded-full bg-purple-50 overflow-hidden">
+                    <div className="h-full bg-purple-500 rounded-full" style={{ width: `${funnel.viewingPct}%` }} />
+                  </div>
+                </div>
+                <div>
+                  <div className="flex justify-between text-xs font-medium mb-1">
+                    <span className="text-emerald-700">បិទការលក់ (Closed)</span>
+                    <span className="font-bold text-emerald-700">
+                      {funnel.closed.toLocaleString()} ({funnel.closedPct}%)
+                    </span>
+                  </div>
+                  <div className="w-full h-3 rounded-full bg-emerald-50 overflow-hidden">
+                    <div className="h-full bg-emerald-500 rounded-full" style={{ width: `${funnel.closedPct}%` }} />
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
+              <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+                <div>
+                  <h2 className="font-bold text-slate-900 text-sm">🏆 Sales Leaderboard</h2>
+                  <p className="text-xs text-slate-500 mt-0.5">
+                    ចំណាត់ថ្នាក់លក់ដាច់ប្រចាំក្រុម (តម្រៀបតាមចំនួនបិទការលក់)
+                  </p>
+                </div>
+                <span className="text-xs font-semibold text-[#9c7954] bg-[#b59472]/10 px-2.5 py-1 rounded-full">
+                  {salesTeam.length} នាក់
+                </span>
+              </div>
+              {loading ? (
+                <p className="p-8 text-center text-xs text-slate-400">កំពុងទាញទិន្នន័យ...</p>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-xs text-left">
+                    <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
+                      <tr>
+                        <th className="px-4 py-2.5">#</th>
+                        <th className="px-4 py-2.5">ឈ្មោះ Sales</th>
+                        <th className="px-4 py-2.5 text-center">Leads សរុប</th>
+                        <th className="px-4 py-2.5 text-center">ណាត់មើល</th>
+                        <th className="px-4 py-2.5 text-center">បិទការលក់</th>
+                        <th className="px-4 py-2.5 text-right">Rate</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {leaderboard.map((m, idx) => (
+                        <tr key={m.id} className="hover:bg-slate-50/70">
+                          <td className="px-4 py-3 font-bold">
+                            {idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : idx + 1}
+                          </td>
+                          <td className="px-4 py-3">
+                            <p className="font-bold text-slate-900">{m.displayName}</p>
+                            <p className="text-[11px] text-slate-400">{m.email}</p>
+                          </td>
+                          <td className="px-4 py-3 text-center font-semibold text-slate-700">
+                            {m.total.toLocaleString()}
+                          </td>
+                          <td className="px-4 py-3 text-center font-semibold text-purple-700">
+                            {m.viewing.toLocaleString()}
+                          </td>
+                          <td className="px-4 py-3 text-center font-bold text-emerald-700">
+                            {m.closed.toLocaleString()}
+                          </td>
+                          <td className="px-4 py-3 text-right">
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">
+                              {m.rate}%
+                            </span>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              )}
+            </div>
           </div>
+
+          {/* Bulk Action Bar */}
+          {selectedIds.length > 0 && (
+            <div className="bg-[#0f172a] text-white p-4 rounded-2xl shadow-lg flex flex-wrap items-center justify-between gap-3 border border-[#b59472]/50">
+              <div className="text-sm font-semibold text-[#f1dcc3]">
+                ✓ បានជ្រើសរើស {selectedIds.length} Leads
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={bulkSalesId}
+                  onChange={(e) => setBulkSalesId(e.target.value)}
+                  className="px-3 py-2 text-xs font-medium bg-slate-800 text-white border border-slate-600 rounded-xl"
+                >
+                  <option value="">-- ជ្រើសរើស Sales ដើម្បីផ្ទេរ --</option>
+                  <option value="__unassigned__">ដកចេញ (Unassigned)</option>
+                  {salesTeam.map((m) => (
+                    <option key={m.id} value={m.id}>
+                      {m.full_name || m.email}
+                    </option>
+                  ))}
+                </select>
+                <button
+                  type="button"
+                  disabled={bulkBusy || !bulkSalesId}
+                  onClick={handleBulkAssign}
+                  className="px-4 py-2 text-xs font-semibold bg-[#b59472] text-white rounded-xl hover:bg-[#a1805f] disabled:opacity-50"
+                >
+                  ផ្ទេរទៅ Sales
+                </button>
+                <button
+                  type="button"
+                  disabled={bulkBusy}
+                  onClick={handleBulkDelete}
+                  className="px-3.5 py-2 text-xs font-semibold bg-red-600 text-white rounded-xl hover:bg-red-700 disabled:opacity-50"
+                >
+                  លុបទាំងអស់ ({selectedIds.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSelectedIds([])}
+                  className="px-3 py-2 text-xs text-slate-300 hover:text-white"
+                >
+                  បោះបង់
+                </button>
+              </div>
+            </div>
+          )}
+
+          {/* Leads Management Table */}
+          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
+            <div className="p-4 border-b border-slate-100 grid grid-cols-1 md:grid-cols-5 gap-3">
+              <input
+                type="text"
+                placeholder="ស្វែងរកឈ្មោះ លេខទូរស័ព្ទ គម្រោង ឬប្រភព..."
+                value={searchQuery}
+                onChange={(e) => setSearchQuery(e.target.value)}
+                className="px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#b59472]/40"
+              />
+              <select
+                value={projectFilter}
+                onChange={(e) => setProjectFilter(e.target.value)}
+                className="px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+              >
+                <option value="all">គម្រោងទាំងអស់</option>
+                {PROJECT_OPTIONS.map((p) => (
+                  <option key={p} value={p}>
+                    {p}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={sourceFilter}
+                onChange={(e) => setSourceFilter(e.target.value)}
+                className="px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+              >
+                <option value="all">ប្រភពទាំងអស់ (Source)</option>
+                {SOURCE_OPTIONS.map((s) => (
+                  <option key={s} value={s}>
+                    {s}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={statusFilter}
+                onChange={(e) => setStatusFilter(e.target.value)}
+                className="px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+              >
+                <option value="all">ស្ថានភាពទាំងអស់</option>
+                {STATUS_OPTIONS.map((s) => (
+                  <option key={s.value} value={s.value}>
+                    {s.label}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={assigneeFilter}
+                onChange={(e) => setAssigneeFilter(e.target.value)}
+                className="px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+              >
+                <option value="all">អ្នកទទួលទាំងអស់</option>
+                <option value="unassigned">មិនទាន់ចែក (Unassigned)</option>
+                {salesTeam.map((m) => (
+                  <option key={m.id} value={m.id}>
+                    {m.full_name || m.email}
+                  </option>
+                ))}
+              </select>
+            </div>
+
+            {loading ? (
+              <p className="p-10 text-center text-sm text-slate-400">កំពុងទាញទិន្នន័យ...</p>
+            ) : filteredLeads.length === 0 ? (
+              <p className="p-10 text-center text-sm text-slate-400">មិនមានទិន្នន័យ Leads ទេ</p>
+            ) : (
+              <>
+                <div className="overflow-x-auto">
+                  <table className="w-full text-sm text-left">
+                    <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 text-xs uppercase tracking-wider">
+                      <tr>
+                        <th className="px-4 py-3 w-10">
+                          <input
+                            type="checkbox"
+                            checked={allPageSelected}
+                            onChange={toggleSelectAll}
+                            className="w-4 h-4 rounded accent-[#b59472] cursor-pointer"
+                          />
+                        </th>
+                        <th className="px-4 py-3">អតិថិជន</th>
+                        <th className="px-4 py-3">គម្រោង</th>
+                        <th className="px-4 py-3">ប្រភព (Source)</th>
+                        <th className="px-4 py-3">ថ្ងៃចូល (Created)</th>
+                        <th className="px-4 py-3">ស្ថានភាព</th>
+                        <th className="px-4 py-3">បែងចែកឱ្យ Sales</th>
+                        <th className="px-4 py-3 text-right">លុប</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100">
+                      {paginatedLeads.map((lead) => {
+                        const isChecked = selectedIds.includes(lead.id);
+                        return (
+                          <tr
+                            key={lead.id}
+                            className={`transition ${
+                              isChecked ? 'bg-[#b59472]/10' : 'hover:bg-slate-50/70'
+                            }`}
+                          >
+                            <td className="px-4 py-3.5">
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={() => toggleSelectOne(lead.id)}
+                                className="w-4 h-4 rounded accent-[#b59472] cursor-pointer"
+                              />
+                            </td>
+                            <td className="px-4 py-3.5 whitespace-nowrap">
+                              <p className="font-bold text-slate-900">{lead.name || 'No Name'}</p>
+                              <p className="text-xs text-slate-500">{lead.phone || '-'}</p>
+                            </td>
+                            <td className="px-4 py-3.5 text-slate-700 whitespace-nowrap">
+                              {lead.project || '-'}
+                            </td>
+                            <td className="px-4 py-3.5 whitespace-nowrap">
+                              <span className="px-2 py-0.5 text-[11px] font-medium rounded-md bg-slate-100 text-slate-700 border border-slate-200">
+                                {lead.source || 'Other'}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3.5 text-xs text-slate-500 whitespace-nowrap">
+                              {formatDate(lead.created_at)}
+                            </td>
+                            <td className="px-4 py-3.5 whitespace-nowrap">
+                              <span
+                                className={`px-2.5 py-0.5 text-[11px] font-semibold rounded-full border ${
+                                  statusMeta(lead.status).badge
+                                }`}
+                              >
+                                {statusMeta(lead.status).label}
+                              </span>
+                            </td>
+                            <td className="px-4 py-3.5 whitespace-nowrap">
+                              <select
+                                value={lead.assigned_to || ''}
+                                onChange={(e) => handleAssignLead(lead.id, e.target.value)}
+                                className={`text-xs font-medium px-2.5 py-1.5 rounded-xl border cursor-pointer ${
+                                  lead.assigned_to
+                                    ? 'bg-white border-slate-200 text-slate-800'
+                                    : 'bg-amber-50 border-amber-300 text-amber-800'
+                                }`}
+                              >
+                                <option value="">-- មិនទាន់ចែក --</option>
+                                {salesTeam.map((m) => (
+                                  <option key={m.id} value={m.id}>
+                                    {m.full_name || m.email}
+                                  </option>
+                                ))}
+                              </select>
+                            </td>
+                            <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteLead(lead)}
+                                className="px-2.5 py-1.5 text-xs font-medium text-red-600 bg-red-50 border border-red-100 rounded-lg hover:bg-red-100 transition"
+                              >
+                                លុប
+                              </button>
+                            </td>
+                          </tr>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+
+                {/* Pagination Bar */}
+                <div className="px-4 py-3 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
+                  <span>
+                    បង្ហាញជួរ{' '}
+                    <strong>
+                      {((currentPage - 1) * TABLE_PAGE_SIZE + 1).toLocaleString()} -{' '}
+                      {Math.min(currentPage * TABLE_PAGE_SIZE, filteredLeads.length).toLocaleString()}
+                    </strong>{' '}
+                    នៃ <strong>{filteredLeads.length.toLocaleString()}</strong> Leads
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      disabled={currentPage === 1}
+                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                      className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40"
+                    >
+                      ← មុន
+                    </button>
+                    <span className="font-semibold text-slate-700">
+                      ទំព័រ {currentPage} / {totalPages}
+                    </span>
+                    <button
+                      type="button"
+                      disabled={currentPage === totalPages}
+                      onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                      className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40"
+                    >
+                      បន្ទាប់ →
+                    </button>
+                  </div>
+                </div>
+              </>
+            )}
+          </div>
+
+          <p className="text-center text-xs text-slate-400 pt-2">© 2026 L Tower</p>
         </div>
-      </div>
+      </main>
     </div>
   );
 }
