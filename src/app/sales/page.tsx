@@ -313,7 +313,7 @@ export default function SalesWorkspacePage() {
     }
   };
 
-  const handleQuickStatus = async (leadId: string, newStatus: string) => {
+ const handleQuickStatus = async (leadId: string, newStatus: string) => {
     const { error } = await supabase.from('leads').update({ status: newStatus }).eq('id', leadId);
     if (error) {
       alert(`Error: ${error.message}`);
@@ -326,7 +326,7 @@ export default function SalesWorkspacePage() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        message: `🔄 <b>Sales Update ស្ថានភាពភ្ញៀវ</b>\n👤 ភ្ញៀវ: ${updatedLead?.name || 'N/A'}\n📞 លេខ: ${updatedLead?.phone || 'N/A'}\n📌 ស្ថានភាពថ្មី: <b>${statusMeta(newStatus).label}</b>
+        message: `🔄 <b>Sales Update ស្ថានភាពភ្ញៀវ</b>\n👤 ភ្ញៀវ: ${updatedLead?.name || 'N/A'}\n📞 លេខ: ${updatedLead?.phone || 'N/A'}\n📌 ស្ថានភាពថ្មី: <b>${statusMeta(newStatus).label}</b>`,
       }),
     }).catch(() => {});
   };
