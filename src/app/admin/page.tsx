@@ -93,6 +93,9 @@ const parseCSVLine = (line: string): string[] => {
 export default function AdminDashboardPage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Mobile Drawer State
+  const [drawerOpen, setDrawerOpen] = useState(false);
+
   const [adminName, setAdminName] = useState('');
   const [adminEmail, setAdminEmail] = useState('');
 
@@ -187,6 +190,16 @@ export default function AdminDashboardPage() {
   useEffect(() => {
     loadData();
   }, []);
+
+  // Close drawer on Escape key
+  useEffect(() => {
+    if (!drawerOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') setDrawerOpen(false);
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [drawerOpen]);
 
   // Reset to page 1 when filters change
   useEffect(() => {
@@ -407,7 +420,6 @@ export default function AdminDashboardPage() {
 
     setAssigning(true);
     try {
-      // Group IDs by sales member for fast bulk updates
       const buckets: Record<string, string[]> = {};
       salesTeam.forEach((m) => (buckets[m.id] = []));
       unassignedLeads.forEach((lead, i) => {
@@ -482,7 +494,6 @@ export default function AdminDashboardPage() {
             ''
           ).toLowerCase().trim();
 
-          // Handle Bormey email typo compatibility
           if (salesEmail === 'bormeyltower@gmail.com') {
             const hasDoubleR = profiles.some(
               (p) => (p.email || '').toLowerCase().trim() === 'borrmeyltower@gmail.com'
@@ -515,7 +526,6 @@ export default function AdminDashboardPage() {
         return;
       }
 
-      // Insert in batches of 500 to avoid Supabase payload/timeout limits
       const BATCH_SIZE = 500;
       for (let i = 0; i < rowsToInsert.length; i += BATCH_SIZE) {
         const batch = rowsToInsert.slice(i, i + BATCH_SIZE);
@@ -577,15 +587,14 @@ export default function AdminDashboardPage() {
     flashNotice(`✅ បាន Export ${filteredLeads.length} Leads ចេញជា CSV!`);
   };
 
-  return (
-    <div className="min-h-screen bg-[#f4f6f9] flex flex-col lg:flex-row text-slate-800">
-      {/* Sidebar */}
-      <aside className="w-full lg:w-64 bg-[#0f172a] text-slate-200 flex-shrink-0 flex flex-col lg:sticky lg:top-0 lg:h-screen">
-        <div className="p-4 border-b border-slate-800/80 flex items-center gap-3">
+  const sidebarContent = (
+    <>
+      <div className="p-4 border-b border-slate-800/80 flex items-center justify-between gap-3">
+        <div className="flex items-center gap-3 min-w-0">
           <img
             src="/ltower-logo.jpg"
             alt="L Tower Logo"
-            className="w-10 h-10 rounded-xl object-cover border border-[#b59472]/50 shadow-sm bg-white"
+            className="w-10 h-10 rounded-xl object-cover border border-[#b59472]/50 shadow-sm bg-white flex-shrink-0"
           />
           <div className="min-w-0">
             <p className="font-bold text-white tracking-wide text-sm truncate">L TOWER CRM</p>
@@ -593,79 +602,172 @@ export default function AdminDashboardPage() {
           </div>
         </div>
 
-        <nav className="p-3 space-y-1 flex-1 overflow-y-auto">
-          <p className="px-3 pt-1 pb-1.5 text-[11px] font-bold text-[#d6b99a] uppercase tracking-wider">
-            ម៉ឺនុយគ្រប់គ្រង
-          </p>
-          <Link
-            href="/admin"
-            className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[#b59472]/20 text-[#f1dcc3] font-medium text-sm border border-[#b59472]/30"
+        <button
+          type="button"
+          onClick={() => setDrawerOpen(false)}
+          className="lg:hidden p-2 rounded-xl text-slate-300 hover:bg-slate-800 transition"
+          aria-label="Close Menu"
+        >
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            className="w-5 h-5"
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            strokeWidth={2}
           >
-            <span className="flex items-center gap-3">
-              <span>📊</span>
-              <span>Admin Dashboard</span>
-            </span>
-            <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-slate-800 text-[#d6b99a]">
-              {leads.length}
-            </span>
-          </Link>
-          <Link
-            href="/sales"
-            className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl hover:bg-slate-800/80 text-slate-300 text-sm transition"
-          >
-            <span>👥</span>
-            <span>Sales Workspace</span>
-          </Link>
-          <Link
-            href="/units"
-            className="flex items-center justify-between px-3.5 py-2.5 rounded-xl hover:bg-slate-800/80 text-slate-300 text-sm transition"
-          >
-            <span className="flex items-center gap-3">
-              <span>🏢</span>
-              <span>បញ្ជីបន្ទប់ (Units)</span>
-            </span>
-            <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-slate-800 text-emerald-300">
-              {unitsCount}
-            </span>
-          </Link>
-        </nav>
+            <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+          </svg>
+        </button>
+      </div>
 
-        <div className="p-3 border-t border-slate-800/80 space-y-2 flex-shrink-0 bg-[#0f172a]">
-          <div className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl bg-slate-800/60">
-            <div className="w-8 h-8 rounded-full bg-[#b59472] text-white flex items-center justify-center font-bold text-xs flex-shrink-0">
-              {getInitials(adminName, adminEmail)}
-            </div>
-            <div className="min-w-0 flex-1">
-              <p className="text-xs font-bold text-white truncate">{adminName || 'Admin'}</p>
-              <p className="text-[10px] text-slate-400 truncate">{adminEmail}</p>
-            </div>
-            <span className="px-1.5 py-0.5 text-[9px] font-bold rounded bg-emerald-500/20 text-emerald-300 uppercase">
-              admin
-            </span>
+      <nav className="p-3 space-y-1 flex-1 overflow-y-auto">
+        <p className="px-3 pt-1 pb-1.5 text-[11px] font-bold text-[#d6b99a] uppercase tracking-wider">
+          ម៉ឺនុយគ្រប់គ្រង
+        </p>
+        <Link
+          href="/admin"
+          onClick={() => setDrawerOpen(false)}
+          className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[#b59472]/20 text-[#f1dcc3] font-medium text-sm border border-[#b59472]/30"
+        >
+          <span className="flex items-center gap-3">
+            <span>📊</span>
+            <span>Admin Dashboard</span>
+          </span>
+          <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-slate-800 text-[#d6b99a]">
+            {leads.length}
+          </span>
+        </Link>
+        <Link
+          href="/sales"
+          onClick={() => setDrawerOpen(false)}
+          className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl hover:bg-slate-800/80 text-slate-300 text-sm transition"
+        >
+          <span>👥</span>
+          <span>Sales Workspace</span>
+        </Link>
+        <Link
+          href="/units"
+          onClick={() => setDrawerOpen(false)}
+          className="flex items-center justify-between px-3.5 py-2.5 rounded-xl hover:bg-slate-800/80 text-slate-300 text-sm transition"
+        >
+          <span className="flex items-center gap-3">
+            <span>🏢</span>
+            <span>បញ្ជីបន្ទប់ (Units)</span>
+          </span>
+          <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-slate-800 text-emerald-300">
+            {unitsCount}
+          </span>
+        </Link>
+      </nav>
+
+      <div className="p-3 border-t border-slate-800/80 space-y-2 flex-shrink-0 bg-[#0f172a]">
+        <div className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl bg-slate-800/60">
+          <div className="w-8 h-8 rounded-full bg-[#b59472] text-white flex items-center justify-center font-bold text-xs flex-shrink-0">
+            {getInitials(adminName, adminEmail)}
           </div>
-
-          <button
-            type="button"
-            onClick={async () => {
-              await supabase.auth.signOut();
-              window.location.href = '/login';
-            }}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-red-300 hover:text-red-200 hover:bg-red-500/15 border border-slate-700/80 rounded-xl transition"
-          >
-            <span>🚪</span>
-            <span>ចាកចេញ (Logout)</span>
-          </button>
+          <div className="min-w-0 flex-1">
+            <p className="text-xs font-bold text-white truncate">{adminName || 'Admin'}</p>
+            <p className="text-[10px] text-slate-400 truncate">{adminEmail}</p>
+          </div>
+          <span className="px-1.5 py-0.5 text-[9px] font-bold rounded bg-emerald-500/20 text-emerald-300 uppercase">
+            admin
+          </span>
         </div>
+
+        <button
+          type="button"
+          onClick={async () => {
+            await supabase.auth.signOut();
+            window.location.href = '/login';
+          }}
+          className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-red-300 hover:text-red-200 hover:bg-red-500/15 border border-slate-700/80 rounded-xl transition"
+        >
+          <span>🚪</span>
+          <span>ចាកចេញ (Logout)</span>
+        </button>
+      </div>
+    </>
+  );
+
+  return (
+    <div className="min-h-screen bg-[#f4f6f9] flex flex-col lg:flex-row text-slate-800">
+      {/* Mobile Top Bar (☰ Hamburger + Brand) */}
+      <header className="lg:hidden sticky top-0 z-30 bg-[#0f172a] text-white px-4 py-3 flex items-center justify-between border-b border-slate-800/80 shadow-sm">
+        <div className="flex items-center gap-3 min-w-0">
+          <img
+            src="/ltower-logo.jpg"
+            alt="L Tower Logo"
+            className="w-9 h-9 rounded-xl object-cover border border-[#b59472]/50 bg-white flex-shrink-0"
+          />
+          <div className="min-w-0">
+            <p className="font-bold text-sm tracking-wide truncate">L TOWER CRM</p>
+            <p className="text-[10px] text-[#d6b99a] uppercase tracking-wider">Admin Workspace</p>
+          </div>
+        </div>
+
+        <button
+          type="button"
+          onClick={() => setDrawerOpen(true)}
+          className="p-2 rounded-xl text-slate-200 hover:bg-slate-800 transition"
+          aria-label="Open Navigation Menu"
+        >
+          <svg
+            xmlns="http://www.w3.org/2000/svg"
+            className="w-6 h-6"
+            fill="none"
+            viewBox="0 0 24 24"
+            stroke="currentColor"
+            strokeWidth={2}
+          >
+            <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+          </svg>
+        </button>
+      </header>
+
+      {/* Mobile Slide-Over Drawer + Backdrop */}
+      {drawerOpen && (
+        <div className="fixed inset-0 z-40 lg:hidden flex">
+          <div
+            className="fixed inset-0 bg-slate-950/60 backdrop-blur-[1px]"
+            onClick={() => setDrawerOpen(false)}
+          />
+          <aside className="relative z-50 w-72 max-w-[85vw] bg-[#0f172a] text-slate-200 flex flex-col h-full shadow-2xl">
+            {sidebarContent}
+          </aside>
+        </div>
+      )}
+
+      {/* Desktop Fixed Sidebar */}
+      <aside className="hidden lg:flex w-64 bg-[#0f172a] text-slate-200 flex-shrink-0 flex-col sticky top-0 h-screen">
+        {sidebarContent}
       </aside>
 
       {/* Main Content */}
       <main className="flex-1 p-4 md:p-7 overflow-x-hidden">
         <div className="max-w-7xl mx-auto space-y-5">
-          {/* Header */}
+          {/* Header with Verified Tick */}
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm">
-            <div>
-              <h1 className="text-2xl font-bold text-slate-900">
-                Admin Dashboard &amp; Leads Control
+            <div className="min-w-0">
+              <h1 className="text-xl sm:text-2xl font-bold text-slate-900 flex items-center gap-2">
+                <span className="truncate">Admin Dashboard &amp; Leads Control</span>
+                <span
+                  title="Verified Account"
+                  className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-sky-500 text-white shadow-sm flex-shrink-0"
+                >
+                  <svg
+                    xmlns="http://www.w3.org/2000/svg"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke="currentColor"
+                    strokeWidth={3.5}
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className="w-3.5 h-3.5"
+                  >
+                    <path d="M20 6 9 17l-5-5" />
+                  </svg>
+                </span>
               </h1>
               <p className="text-xs text-slate-500 mt-0.5">
                 Import/Export CSV (Auto-Assign តាម Email), Bulk Assign, Lead Source &amp; Sales Leaderboard ({salesTeam.length} នាក់)
@@ -911,7 +1013,7 @@ export default function AdminDashboardPage() {
 
           {/* Leads Management Table */}
           <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
-            <div className="p-4 border-b border-slate-100 grid grid-cols-1 md:grid-cols-5 gap-3">
+            <div className="p-4 border-b border-slate-100 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
               <input
                 type="text"
                 placeholder="ស្វែងរកឈ្មោះ លេខទូរស័ព្ទ គម្រោង ឬប្រភព..."

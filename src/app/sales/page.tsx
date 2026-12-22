@@ -55,9 +55,22 @@ const statusMeta = (status?: string | null) => {
   return STATUS_OPTIONS.find((o) => o.value === s) || STATUS_OPTIONS[0];
 };
 
+const deduplicateLeadsById = (rows: Lead[]): Lead[] => {
+  const map = new Map<string, Lead>();
+  rows.forEach((row, index) => {
+    const key = row.id || `lead-${index}`;
+    if (!map.has(key)) {
+      map.set(key, row);
+    }
+  });
+  return Array.from(map.values());
+};
+
 export default function SalesWorkspacePage() {
   // Navigation Tab inside /sales
   const [activeTab, setActiveTab] = useState<'overview' | 'leads' | 'appointments'>('overview');
+  // Mobile Hamburger Menu State (សម្រាប់តែទូរស័ព្ទ)
+  const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
   // User state
   const [userId, setUserId] = useState('');
@@ -133,15 +146,10 @@ export default function SalesWorkspacePage() {
       setUserName(displayName);
       setUserRole(role);
 
-      // Load ALL Leads (bypasses Supabase 1,000-row limit)
-      const leadsData =
-        role !== 'admin'
-          ? await fetchAllLeads(supabase)
-          : await fetchAllLeads(supabase);
-      setLeads(leadsData || []);
+      const leadsData = await fetchAllLeads(supabase);
+      setLeads(deduplicateLeadsById(leadsData || []));
       setCurrentPage(1);
 
-      // If Admin, load all profiles for Sales Rep Switcher & Quick Reassign
       if (role === 'admin') {
         const { data: profilesData } = await supabase
           .from('profiles')
@@ -150,7 +158,6 @@ export default function SalesWorkspacePage() {
         setProfiles(profilesData || []);
       }
 
-      // Load Units Snapshot
       const { data: unitsData } = await supabase.from('units').select('id, project, status');
       setUnits(unitsData || []);
     } catch (err: any) {
@@ -164,12 +171,10 @@ export default function SalesWorkspacePage() {
     loadData();
   }, []);
 
-  // Reset to page 1 when filters or rep switcher change
   useEffect(() => {
     setCurrentPage(1);
   }, [searchQuery, statusFilter, projectFilter, selectedRepId]);
 
-  // Sales team list for Admin
   const salesTeam = useMemo(() => {
     const onlySales = profiles.filter((p) => (p.role || 'sales').toLowerCase() === 'sales');
     return onlySales.length > 0 ? onlySales : profiles;
@@ -181,14 +186,15 @@ export default function SalesWorkspacePage() {
     return rep?.full_name || rep?.email?.split('@')[0] || 'Sales';
   };
 
-  // Scope leads based on Admin's Sales Rep Switcher
   const scopedLeads = useMemo(() => {
-    if (!isAdmin || selectedRepId === 'all') return leads;
-    if (selectedRepId === 'unassigned') return leads.filter((l) => !l.assigned_to);
-    return leads.filter((l) => l.assigned_to === selectedRepId);
+    const base = !isAdmin || selectedRepId === 'all'
+      ? leads
+      : selectedRepId === 'unassigned'
+      ? leads.filter((l) => !l.assigned_to)
+      : leads.filter((l) => l.assigned_to === selectedRepId);
+    return deduplicateLeadsById(base);
   }, [leads, isAdmin, selectedRepId]);
 
-  // KPIs
   const kpi = useMemo(() => {
     const total = scopedLeads.length;
     const newCount = scopedLeads.filter((l) => (l.status || 'new').toLowerCase() === 'new').length;
@@ -198,7 +204,6 @@ export default function SalesWorkspacePage() {
     return { total, newCount, contacting, viewing, closed };
   }, [scopedLeads]);
 
-  // Quick Units Snapshot
   const unitSnapshot = useMemo(() => {
     return PROJECT_OPTIONS.map((proj) => {
       const pUnits = units.filter((u) => u.project === proj);
@@ -209,19 +214,18 @@ export default function SalesWorkspacePage() {
     });
   }, [units]);
 
-  // Follow-up Alerts (unworked 'new' first, then 'contacting')
   const followUpLeads = useMemo(() => {
     const unworked = scopedLeads.filter((l) => (l.status || 'new').toLowerCase() === 'new');
     const contacting = scopedLeads.filter((l) => (l.status || '').toLowerCase() === 'contacting');
-    return [...unworked, ...contacting].slice(0, 6);
+    return deduplicateLeadsById([...unworked, ...contacting]).slice(0, 6);
   }, [scopedLeads]);
 
-  // Appointments (viewing leads)
   const appointmentLeads = useMemo(() => {
-    return scopedLeads.filter((l) => (l.status || '').toLowerCase() === 'viewing');
+    return deduplicateLeadsById(
+      scopedLeads.filter((l) => (l.status || '').toLowerCase() === 'viewing')
+    );
   }, [scopedLeads]);
 
-  // Filtered Leads for Leads Tab
   const filteredLeads = useMemo(() => {
     return scopedLeads.filter((l) => {
       const q = searchQuery.toLowerCase().trim();
@@ -238,14 +242,12 @@ export default function SalesWorkspacePage() {
     });
   }, [scopedLeads, searchQuery, statusFilter, projectFilter]);
 
-  // Paginated Leads for fast table rendering
   const totalPages = Math.max(1, Math.ceil(filteredLeads.length / TABLE_PAGE_SIZE));
   const paginatedLeads = useMemo(() => {
     const start = (currentPage - 1) * TABLE_PAGE_SIZE;
     return filteredLeads.slice(start, start + TABLE_PAGE_SIZE);
   }, [filteredLeads, currentPage]);
 
-  // Add / Edit Lead
   const openAddModal = () => {
     setEditingLead(null);
     setFormName('');
@@ -313,13 +315,15 @@ export default function SalesWorkspacePage() {
     }
   };
 
- const handleQuickStatus = async (leadId: string, newStatus: string) => {
+  const handleQuickStatus = async (leadId: string, newStatus: string) => {
     const { error } = await supabase.from('leads').update({ status: newStatus }).eq('id', leadId);
     if (error) {
       alert(`Error: ${error.message}`);
       return;
     }
-    setLeads((prev) => prev.map((l) => (l.id === leadId ? { ...l, status: newStatus } : l)));
+    setLeads((prev) =>
+      deduplicateLeadsById(prev.map((l) => (l.id === leadId ? { ...l, status: newStatus } : l)))
+    );
     flashNotice('✅ បានផ្លាស់ប្តូរស្ថានភាពរួចរាល់!');
     const updatedLead = leads.find((l) => l.id === leadId);
     fetch('/api/telegram/notify', {
@@ -338,7 +342,9 @@ export default function SalesWorkspacePage() {
       alert(`មិនអាចផ្ទេរ Lead បានទេ: ${error.message}`);
       return;
     }
-    setLeads((prev) => prev.map((l) => (l.id === leadId ? { ...l, assigned_to: val } : l)));
+    setLeads((prev) =>
+      deduplicateLeadsById(prev.map((l) => (l.id === leadId ? { ...l, assigned_to: val } : l)))
+    );
     const reassignedLead = leads.find((l) => l.id === leadId);
     const assignee = profiles.find((pr) => pr.id === val);
     fetch('/api/telegram/notify', {
@@ -355,132 +361,163 @@ export default function SalesWorkspacePage() {
     <div className="min-h-screen bg-[#f4f6f9] flex flex-col lg:flex-row text-slate-800">
       {/* Sidebar */}
       <aside className="w-full lg:w-64 bg-[#0f172a] text-slate-200 flex-shrink-0 flex flex-col lg:sticky lg:top-0 lg:h-screen">
-        <div className="p-4 border-b border-slate-800/80 flex items-center gap-3">
-          <img
-            src="/ltower-logo.jpg"
-            alt="L Tower Logo"
-            className="w-10 h-10 rounded-xl object-cover border border-[#b59472]/50 shadow-sm bg-white"
-          />
-          <div className="min-w-0">
-            <p className="font-bold text-white tracking-wide text-sm truncate">L TOWER CRM</p>
-            <p className="text-[10px] text-[#d6b99a] uppercase tracking-wider">Sales Workspace</p>
+        <div className="p-4 border-b border-slate-800/80 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3 min-w-0">
+            <img
+              src="/ltower-logo.jpg"
+              alt="L Tower Logo"
+              className="w-10 h-10 rounded-xl object-cover border border-[#b59472]/50 shadow-sm bg-white flex-shrink-0"
+            />
+            <div className="min-w-0">
+              <p className="font-bold text-white tracking-wide text-sm truncate">L TOWER CRM</p>
+              <p className="text-[10px] text-[#d6b99a] uppercase tracking-wider">Sales Workspace</p>
+            </div>
           </div>
+
+          <button
+            type="button"
+            onClick={() => setMobileMenuOpen((v) => !v)}
+            className="lg:hidden p-2 rounded-xl text-slate-200 hover:bg-slate-800 transition"
+            aria-label="Toggle Menu"
+          >
+            {mobileMenuOpen ? (
+              <svg xmlns="http://www.w3.org/2000/svg" className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
+              </svg>
+            ) : (
+              <svg xmlns="http://www.w3.org/2000/svg" className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
+                <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
+              </svg>
+            )}
+          </button>
         </div>
 
-        <nav className="p-3 space-y-1 flex-1 overflow-y-auto">
-          <p className="px-3 pt-1 pb-1.5 text-[11px] font-bold text-[#d6b99a] uppercase tracking-wider">
-            ម៉ឺនុយមេ
-          </p>
-          <button
-            type="button"
-            onClick={() => setActiveTab('overview')}
-            className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm transition ${
-              activeTab === 'overview'
-                ? 'bg-[#b59472]/20 text-[#f1dcc3] font-medium border border-[#b59472]/30'
-                : 'hover:bg-slate-800/80 text-slate-300'
-            }`}
-          >
-            <span>🏠</span>
-            <span>ទំព័រដើម</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('leads')}
-            className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm transition ${
-              activeTab === 'leads'
-                ? 'bg-[#b59472]/20 text-[#f1dcc3] font-medium border border-[#b59472]/30'
-                : 'hover:bg-slate-800/80 text-slate-300'
-            }`}
-          >
-            <span className="flex items-center gap-3">
-              <span>👥</span>
-              <span>អតិថិជន (Leads)</span>
-            </span>
-            <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-slate-800 text-[#d6b99a]">
-              {scopedLeads.length.toLocaleString()}
-            </span>
-          </button>
-
-          <button
-            type="button"
-            onClick={() => setActiveTab('appointments')}
-            className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm transition ${
-              activeTab === 'appointments'
-                ? 'bg-[#b59472]/20 text-[#f1dcc3] font-medium border border-[#b59472]/30'
-                : 'hover:bg-slate-800/80 text-slate-300'
-            }`}
-          >
-            <span className="flex items-center gap-3">
-              <span>📅</span>
-              <span>ការណាត់ជួប</span>
-            </span>
-            <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-slate-800 text-purple-300">
-              {kpi.viewing.toLocaleString()}
-            </span>
-          </button>
-
-          <Link
-            href="/units"
-            className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl hover:bg-slate-800/80 text-slate-300 text-sm transition"
-          >
-            <span>🏢</span>
-            <span>បញ្ជីបន្ទប់ (Units)</span>
-          </Link>
-
-          {isAdmin && (
-            <>
-              <p className="px-3 pt-4 pb-1.5 text-[11px] font-bold text-[#d6b99a] uppercase tracking-wider">
-                ផ្នែកគ្រប់គ្រង
-              </p>
-              <Link
-                href="/admin"
-                className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl hover:bg-slate-800/80 text-slate-300 text-sm transition"
-              >
-                <span>📊</span>
-                <span>Admin Dashboard</span>
-              </Link>
-            </>
-          )}
-        </nav>
-
-        {/* Bottom User Profile & Always-Visible Logout */}
-        <div className="p-3 border-t border-slate-800/80 space-y-2 flex-shrink-0 bg-[#0f172a]">
-          <div className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl bg-slate-800/60">
-            <div className="w-8 h-8 rounded-full bg-[#b59472] text-white flex items-center justify-center font-bold text-xs flex-shrink-0">
-              {getInitials(userName, userEmail)}
-            </div>
-            <div className="min-w-0 flex-1">
-              <p className="text-xs font-bold text-white truncate">{userName || 'User'}</p>
-              <p className="text-[10px] text-slate-400 truncate">{userEmail}</p>
-            </div>
-            <span
-              className={`px-1.5 py-0.5 text-[9px] font-bold rounded uppercase ${
-                isAdmin ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
+        <div className={`${mobileMenuOpen ? 'flex' : 'hidden'} lg:flex flex-col flex-1 overflow-y-auto`}>
+          <nav className="p-3 space-y-1 flex-1 overflow-y-auto">
+            <p className="px-3 pt-1 pb-1.5 text-[11px] font-bold text-[#d6b99a] uppercase tracking-wider">
+              ម៉ឺនុយមេ
+            </p>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('overview');
+                setMobileMenuOpen(false);
+              }}
+              className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm transition ${
+                activeTab === 'overview'
+                  ? 'bg-[#b59472]/20 text-[#f1dcc3] font-medium border border-[#b59472]/30'
+                  : 'hover:bg-slate-800/80 text-slate-300'
               }`}
             >
-              {userRole}
-            </span>
-          </div>
+              <span>🏠</span>
+              <span>ទំព័រដើម</span>
+            </button>
 
-          <button
-            type="button"
-            onClick={async () => {
-              await supabase.auth.signOut();
-              window.location.href = '/login';
-            }}
-            className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-red-300 hover:text-red-200 hover:bg-red-500/15 border border-slate-700/80 rounded-xl transition"
-          >
-            <span>🚪</span>
-            <span>ចាកចេញ (Logout)</span>
-          </button>
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('leads');
+                setMobileMenuOpen(false);
+              }}
+              className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm transition ${
+                activeTab === 'leads'
+                  ? 'bg-[#b59472]/20 text-[#f1dcc3] font-medium border border-[#b59472]/30'
+                  : 'hover:bg-slate-800/80 text-slate-300'
+              }`}
+            >
+              <span className="flex items-center gap-3">
+                <span>👥</span>
+                <span>អតិថិជន (Leads)</span>
+              </span>
+              <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-slate-800 text-[#d6b99a]">
+                {scopedLeads.length.toLocaleString()}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('appointments');
+                setMobileMenuOpen(false);
+              }}
+              className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm transition ${
+                activeTab === 'appointments'
+                  ? 'bg-[#b59472]/20 text-[#f1dcc3] font-medium border border-[#b59472]/30'
+                  : 'hover:bg-slate-800/80 text-slate-300'
+              }`}
+            >
+              <span className="flex items-center gap-3">
+                <span>📅</span>
+                <span>ការណាត់ជួប</span>
+              </span>
+              <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-slate-800 text-purple-300">
+                {kpi.viewing.toLocaleString()}
+              </span>
+            </button>
+
+            <Link
+              href="/units"
+              onClick={() => setMobileMenuOpen(false)}
+              className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl hover:bg-slate-800/80 text-slate-300 text-sm transition"
+            >
+              <span>🏢</span>
+              <span>បញ្ជីបន្ទប់ (Units)</span>
+            </Link>
+
+            {isAdmin && (
+              <>
+                <p className="px-3 pt-4 pb-1.5 text-[11px] font-bold text-[#d6b99a] uppercase tracking-wider">
+                  ផ្នែកគ្រប់គ្រង
+                </p>
+                <Link
+                  href="/admin"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl hover:bg-slate-800/80 text-slate-300 text-sm transition"
+                >
+                  <span>📊</span>
+                  <span>Admin Dashboard</span>
+                </Link>
+              </>
+            )}
+          </nav>
+
+          <div className="p-3 border-t border-slate-800/80 space-y-2 flex-shrink-0 bg-[#0f172a]">
+            <div className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl bg-slate-800/60">
+              <div className="w-8 h-8 rounded-full bg-[#b59472] text-white flex items-center justify-center font-bold text-xs flex-shrink-0">
+                {getInitials(userName, userEmail)}
+              </div>
+              <div className="min-w-0 flex-1">
+                <p className="text-xs font-bold text-white truncate">{userName || 'User'}</p>
+                <p className="text-[10px] text-slate-400 truncate">{userEmail}</p>
+              </div>
+              <span
+                className={`px-1.5 py-0.5 text-[9px] font-bold rounded uppercase ${
+                  isAdmin ? 'bg-emerald-500/20 text-emerald-300' : 'bg-amber-500/20 text-amber-300'
+                }`}
+              >
+                {userRole}
+              </span>
+            </div>
+
+            <button
+              type="button"
+              onClick={async () => {
+                await supabase.auth.signOut();
+                window.location.href = '/login';
+              }}
+              className="w-full flex items-center justify-center gap-2 px-3 py-2 text-xs font-semibold text-red-300 hover:text-red-200 hover:bg-red-500/15 border border-slate-700/80 rounded-xl transition"
+            >
+              <span>🚪</span>
+              <span>ចាកចេញ (Logout)</span>
+            </button>
+          </div>
         </div>
       </aside>
 
       {/* Main Content */}
       <main className="flex-1 p-4 md:p-7 overflow-x-hidden">
         <div className="max-w-7xl mx-auto space-y-5">
-          {/* Header with Verified Tick & Admin Sales Rep Switcher */}
+          {/* Header */}
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm">
             <div>
               <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
@@ -511,7 +548,6 @@ export default function SalesWorkspacePage() {
             </div>
 
             <div className="flex flex-wrap items-center gap-2">
-              {/* ADMIN ONLY: Sales Rep Switcher */}
               {isAdmin && (
                 <select
                   value={selectedRepId}
@@ -566,9 +602,7 @@ export default function SalesWorkspacePage() {
               <p className="text-2xl font-bold text-slate-900 mt-1">{kpi.total.toLocaleString()}</p>
             </div>
             <div className="bg-white p-4 rounded-2xl border border-amber-200/80 shadow-sm">
-              <p className="text-[11px] text-amber-700">
-                Lead ថ្មី (មិនទាន់ទាក់ទង)
-              </p>
+              <p className="text-[11px] text-amber-700">Lead ថ្មី (មិនទាន់ទាក់ទង)</p>
               <p className="text-2xl font-bold text-amber-600 mt-1">{kpi.newCount.toLocaleString()}</p>
             </div>
             <div className="bg-white p-4 rounded-2xl border border-sky-200/80 shadow-sm">
@@ -590,15 +624,15 @@ export default function SalesWorkspacePage() {
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
               <div className="lg:col-span-2 space-y-5">
                 {/* Unworked / Follow-up Alerts */}
-                <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-5">
-                  <div className="flex items-center justify-between mb-3">
+                <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 sm:p-5">
+                  <div className="flex items-center justify-between gap-2 mb-3.5">
                     <h2 className="font-bold text-slate-900 text-sm">
                       ⚡ ការងារត្រូវតាមដាន &amp; Lead ថ្មី (Unworked Alerts)
                     </h2>
                     <button
                       type="button"
                       onClick={() => setActiveTab('leads')}
-                      className="text-xs font-medium text-[#9c7954] hover:underline"
+                      className="text-xs font-medium text-[#9c7954] hover:underline flex-shrink-0"
                     >
                       មើលទាំងអស់ →
                     </button>
@@ -611,43 +645,44 @@ export default function SalesWorkspacePage() {
                       🎉 មិនមាន Lead ថ្មី ឬកំពុងទំនាក់ទំនងដែលត្រូវតាមដានទេ!
                     </p>
                   ) : (
-                    <div className="divide-y divide-slate-100">
-                      {followUpLeads.map((lead) => {
+                    <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
+                      {followUpLeads.map((lead, idx) => {
                         const meta = statusMeta(lead.status);
                         const tel = formatPhoneLink(lead.phone);
                         const isNew = (lead.status || 'new').toLowerCase() === 'new';
                         return (
                           <div
-                            key={lead.id}
-                            className="py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2"
+                            key={`${lead.id}-${idx}`}
+                            className="p-3 rounded-xl border border-slate-200/90 bg-slate-50/40 flex flex-col justify-between gap-2.5 min-w-0"
                           >
-                            <div>
-                              <div className="flex flex-wrap items-center gap-2">
-                                <p className="font-semibold text-sm text-slate-900">
+                            <div className="min-w-0 space-y-1">
+                              <div className="flex items-start justify-between gap-1.5">
+                                <p className="font-semibold text-xs sm:text-sm text-slate-900 truncate">
                                   {lead.name || 'No Name'}
                                 </p>
                                 <span
-                                  className={`px-2 py-0.5 text-[10px] font-semibold rounded-full border ${meta.badge}`}
+                                  className={`px-1.5 py-0.5 text-[9px] font-semibold rounded-full border flex-shrink-0 ${meta.badge}`}
                                 >
                                   {isNew ? '⚠️ ' : ''}
                                   {meta.label}
                                 </span>
-                                {isAdmin && (
-                                  <span className="px-2 py-0.5 text-[10px] font-medium rounded-full bg-slate-100 text-slate-600">
-                                    👤 {getRepName(lead.assigned_to)}
-                                  </span>
-                                )}
                               </div>
-                              <p className="text-xs text-slate-500 mt-0.5">
+                              <p className="text-[11px] text-slate-500 truncate">
                                 {lead.project || 'L Tower'} {lead.phone ? `• ${lead.phone}` : ''}
                               </p>
+                              {isAdmin && (
+                                <p className="text-[10px] text-slate-500 truncate">
+                                  👤 {getRepName(lead.assigned_to)}
+                                </p>
+                              )}
                             </div>
-                            <div className="flex items-center gap-1.5">
+
+                            <div className="flex items-center gap-1">
                               {tel && (
                                 <>
                                   <a
                                     href={`tel:${tel}`}
-                                    className="px-2.5 py-1.5 text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg hover:bg-emerald-100"
+                                    className="flex-1 text-center px-1.5 py-1 text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg hover:bg-emerald-100 truncate"
                                   >
                                     📞 Call
                                   </a>
@@ -655,16 +690,16 @@ export default function SalesWorkspacePage() {
                                     href={`https://t.me/${tel}`}
                                     target="_blank"
                                     rel="noreferrer"
-                                    className="px-2.5 py-1.5 text-[11px] font-semibold bg-sky-50 text-sky-700 border border-sky-200 rounded-lg hover:bg-sky-100"
+                                    className="flex-1 text-center px-1.5 py-1 text-[10px] font-semibold bg-sky-50 text-sky-700 border border-sky-200 rounded-lg hover:bg-sky-100 truncate"
                                   >
-                                    Telegram
+                                    TG
                                   </a>
                                 </>
                               )}
                               <button
                                 type="button"
                                 onClick={() => openEditModal(lead)}
-                                className="px-2.5 py-1.5 text-[11px] font-medium bg-slate-50 text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-100"
+                                className="px-2 py-1 text-[10px] font-medium bg-white text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-100 flex-shrink-0"
                               >
                                 កែ
                               </button>
@@ -695,8 +730,8 @@ export default function SalesWorkspacePage() {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
-                          {scopedLeads.slice(0, 5).map((l) => (
-                            <tr key={l.id} className="hover:bg-slate-50/70">
+                          {scopedLeads.slice(0, 5).map((l, idx) => (
+                            <tr key={`${l.id}-${idx}`} className="hover:bg-slate-50/70">
                               <td className="px-3 py-2.5 font-semibold text-slate-900">
                                 {l.name}
                                 <p className="text-[10px] font-normal text-slate-400">{l.phone || '-'}</p>
@@ -774,9 +809,9 @@ export default function SalesWorkspacePage() {
                     </p>
                   ) : (
                     <div className="space-y-2">
-                      {appointmentLeads.slice(0, 4).map((l) => (
+                      {appointmentLeads.slice(0, 4).map((l, idx) => (
                         <div
-                          key={l.id}
+                          key={`${l.id}-${idx}`}
                           className="p-2.5 rounded-xl bg-purple-50/60 border border-purple-100"
                         >
                           <p className="text-xs font-bold text-purple-900">{l.name}</p>
@@ -869,10 +904,10 @@ export default function SalesWorkspacePage() {
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
-                          {paginatedLeads.map((lead) => {
+                          {paginatedLeads.map((lead, idx) => {
                             const tel = formatPhoneLink(lead.phone);
                             return (
-                              <tr key={lead.id} className="hover:bg-slate-50/70">
+                              <tr key={`${lead.id}-${idx}`} className="hover:bg-slate-50/70">
                                 <td className="px-5 py-3.5 whitespace-nowrap">
                                   <p className="font-bold text-slate-900">{lead.name || 'No Name'}</p>
                                   <p className="text-xs text-slate-500">{lead.phone || '-'}</p>
@@ -941,7 +976,6 @@ export default function SalesWorkspacePage() {
                       </table>
                     </div>
 
-                    {/* Pagination Bar */}
                     <div className="px-4 py-3 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
                       <span>
                         បង្ហាញជួរ{' '}
@@ -991,11 +1025,11 @@ export default function SalesWorkspacePage() {
                 </p>
               ) : (
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {appointmentLeads.map((l) => {
+                  {appointmentLeads.map((l, idx) => {
                     const tel = formatPhoneLink(l.phone);
                     return (
                       <div
-                        key={l.id}
+                        key={`${l.id}-${idx}`}
                         className="p-4 rounded-2xl border border-purple-200/80 bg-purple-50/40 space-y-2"
                       >
                         <div className="flex items-start justify-between gap-2">
