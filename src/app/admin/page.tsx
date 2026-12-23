@@ -3,7 +3,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { supabase } from '../../lib/supabase';
-import { fetchAllLeads } from '../../lib/fetchAllLeads';
 import { getSalesThreadId } from '../../lib/telegramTopics';
 
 interface Lead {
@@ -15,6 +14,7 @@ interface Lead {
   status?: string | null; // new | contacting | viewing | closed | lost
   notes?: string | null;
   assigned_to?: string | null;
+  follow_up_date?: string | null;
   created_at?: string;
 }
 
@@ -25,9 +25,15 @@ interface Profile {
   role?: string | null;
 }
 
+export type DailyFollowUpStat = {
+  salesId: string;
+  totalActions: number; // ចំនួនដងសរុប (Follow up ប៉ុន្មានដង)
+  uniqueLeads: number;  // ចំនួនភ្ញៀវ (ប៉ុន្មាននាក់)
+};
+
 const PROJECT_OPTIONS = ['L Tower 1', 'L Tower 2', 'L Tower 3'];
 const SOURCE_OPTIONS = ['Telegram', 'Facebook Page', 'TikTok', 'Walk-in', 'Referral', 'Website', 'Other'];
-const TABLE_PAGE_SIZE = 100;
+const TABLE_PAGE_SIZE = 50;
 
 const STATUS_OPTIONS = [
   { value: 'new', label: 'ថ្មី (New)', badge: 'bg-amber-50 text-amber-700 border-amber-200' },
@@ -64,6 +70,69 @@ const formatDate = (iso?: string | null) => {
     return '-';
   }
 };
+
+// ទាញ Leads លឿនបំផុត (យកតែ column ចាំបាច់ មិនទាញ notes វែងៗមកនាំឱ្យធ្ងន់)
+async function fetchLeadsFast(): Promise<Lead[]> {
+  const PAGE_SIZE = 1000;
+  let all: Lead[] = [];
+  let from = 0;
+
+  while (true) {
+    const { data, error } = await supabase
+      .from('leads')
+      .select('id, name, phone, project, source, status, assigned_to, follow_up_date, created_at')
+      .order('created_at', { ascending: false })
+      .range(from, from + PAGE_SIZE - 1);
+
+    if (error) {
+      throw error;
+    }
+
+    if (!data || data.length === 0) break;
+    all = all.concat(data);
+
+    if (data.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
+  }
+
+  return all;
+}
+
+// ទាញស្ថិតិ «ថ្ងៃនេះ Follow up ប៉ុន្មានដង និងប៉ុន្មាននាក់»
+async function fetchTodayFollowUpStats(): Promise<DailyFollowUpStat[]> {
+  const startOfToday = new Date();
+  startOfToday.setHours(0, 0, 0, 0);
+
+  const { data, error } = await supabase
+    .from('follow_up_logs')
+    .select('sales_id, lead_id, created_at')
+    .gte('created_at', startOfToday.toISOString());
+
+  if (error || !data) {
+    console.warn('Could not fetch today follow-up stats:', error?.message || error);
+    return [];
+  }
+
+  const statsMap = new Map<string, { actions: number; leadSet: Set<string> }>();
+
+  for (const row of data) {
+    if (!row.sales_id) continue;
+    if (!statsMap.has(row.sales_id)) {
+      statsMap.set(row.sales_id, { actions: 0, leadSet: new Set() });
+    }
+    const entry = statsMap.get(row.sales_id)!;
+    entry.actions += 1;
+    if (row.lead_id) {
+      entry.leadSet.add(row.lead_id);
+    }
+  }
+
+  return Array.from(statsMap.entries()).map(([salesId, entry]) => ({
+    salesId,
+    totalActions: entry.actions,
+    uniqueLeads: entry.leadSet.size,
+  }));
+}
 
 // Parse a single CSV line safely (supports quoted fields containing commas)
 const parseCSVLine = (line: string): string[] => {
@@ -102,6 +171,7 @@ export default function AdminDashboardPage() {
 
   const [leads, setLeads] = useState<Lead[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
+  const [todayStats, setTodayStats] = useState<DailyFollowUpStat[]>([]);
   const [unitsCount, setUnitsCount] = useState(0);
 
   const [loading, setLoading] = useState(true);
@@ -132,6 +202,7 @@ export default function AdminDashboardPage() {
   const [formSource, setFormSource] = useState('Facebook Page');
   const [formStatus, setFormStatus] = useState('new');
   const [formAssignee, setFormAssignee] = useState('');
+  const [formFollowUpDate, setFormFollowUpDate] = useState('');
   const [formNotes, setFormNotes] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -189,23 +260,21 @@ export default function AdminDashboardPage() {
           'Admin'
       );
 
-      // Load ALL leads (bypasses Supabase 1,000-row limit)
-      const leadsData = await fetchAllLeads(supabase);
+      // ទាញទិន្នន័យទាំងអស់ព្រមគ្នា (លឿនជាងមុន)
+      const [leadsData, profilesRes, statsData, unitsRes] = await Promise.all([
+        fetchLeadsFast(),
+        supabase
+          .from('profiles')
+          .select('id, full_name, email, role')
+          .order('full_name', { ascending: true }),
+        fetchTodayFollowUpStats(),
+        supabase.from('units').select('*', { count: 'exact', head: true }),
+      ]);
+
       setLeads(leadsData || []);
-
-      // Load all profiles
-      const { data: profilesData } = await supabase
-        .from('profiles')
-        .select('id, full_name, email, role')
-        .order('full_name', { ascending: true });
-
-      setProfiles(profilesData || []);
-
-      // Units count
-      const { count } = await supabase
-        .from('units')
-        .select('*', { count: 'exact', head: true });
-      setUnitsCount(count || 0);
+      setProfiles(profilesRes.data || []);
+      setTodayStats(statsData || []);
+      setUnitsCount(unitsRes.count || 0);
       setSelectedIds([]);
       setCurrentPage(1);
     } catch (err: any) {
@@ -240,6 +309,13 @@ export default function AdminDashboardPage() {
     return onlySales.length > 0 ? onlySales : profiles;
   }, [profiles]);
 
+  // Team Follow-up Total Today
+  const teamTodaySummary = useMemo(() => {
+    const totalActions = todayStats.reduce((sum, s) => sum + s.totalActions, 0);
+    const totalUniqueLeads = todayStats.reduce((sum, s) => sum + s.uniqueLeads, 0);
+    return { totalActions, totalUniqueLeads };
+  }, [todayStats]);
+
   // Overall KPIs & Funnel
   const funnel = useMemo(() => {
     const total = leads.length;
@@ -266,7 +342,7 @@ export default function AdminDashboardPage() {
     };
   }, [leads]);
 
-  // Sales Leaderboard
+  // Sales Leaderboard (Merged with Today Follow-up Stats)
   const leaderboard = useMemo(() => {
     return salesTeam
       .map((member) => {
@@ -275,6 +351,7 @@ export default function AdminDashboardPage() {
         const viewing = myLeads.filter((l) => (l.status || '').toLowerCase() === 'viewing').length;
         const closed = myLeads.filter((l) => (l.status || '').toLowerCase() === 'closed').length;
         const rate = total === 0 ? 0 : Math.round((closed / total) * 100);
+        const stat = todayStats.find((s) => s.salesId === member.id);
         return {
           ...member,
           displayName: member.full_name || member.email?.split('@')[0] || 'Sales',
@@ -282,10 +359,12 @@ export default function AdminDashboardPage() {
           viewing,
           closed,
           rate,
+          todayActions: stat?.totalActions ?? 0,
+          todayUniqueLeads: stat?.uniqueLeads ?? 0,
         };
       })
       .sort((a, b) => b.closed - a.closed || b.rate - a.rate || b.total - a.total);
-  }, [salesTeam, leads]);
+  }, [salesTeam, leads, todayStats]);
 
   // Filtered Leads
   const filteredLeads = useMemo(() => {
@@ -348,11 +427,12 @@ export default function AdminDashboardPage() {
     setFormSource('Facebook Page');
     setFormStatus('new');
     setFormAssignee('');
+    setFormFollowUpDate('');
     setFormNotes('');
     setShowModal(true);
   };
 
-  const openEditModal = (lead: Lead) => {
+  const openEditModal = async (lead: Lead) => {
     setEditingLead(lead);
     setFormName(lead.name || '');
     setFormPhone(lead.phone || '');
@@ -360,8 +440,19 @@ export default function AdminDashboardPage() {
     setFormSource(lead.source || 'Facebook Page');
     setFormStatus((lead.status || 'new').toLowerCase());
     setFormAssignee(lead.assigned_to || '');
+    setFormFollowUpDate(lead.follow_up_date ? lead.follow_up_date.split('T')[0] : '');
     setFormNotes(lead.notes || '');
     setShowModal(true);
+
+    // ទាញ notes របស់ភ្ញៀវនាក់នេះតែម្នាក់គត់ពេលបើកផ្ទាំងកែប្រែ
+    const { data } = await supabase
+      .from('leads')
+      .select('notes')
+      .eq('id', lead.id)
+      .single();
+    if (data && data.notes !== undefined) {
+      setFormNotes(data.notes || '');
+    }
   };
 
   // Save Lead (Add / Edit) + Telegram Notify
@@ -376,6 +467,7 @@ export default function AdminDashboardPage() {
         project: formProject,
         source: formSource,
         status: formStatus,
+        follow_up_date: formFollowUpDate ? new Date(formFollowUpDate).toISOString() : null,
         notes: formNotes.trim() || null,
         assigned_to: formAssignee || null,
       };
@@ -416,6 +508,25 @@ export default function AdminDashboardPage() {
     } finally {
       setSaving(false);
     }
+  };
+
+  // Set Follow-up Date inline on table
+  const handleSetFollowUpDate = async (leadId: string, dateValue: string) => {
+    const isoDate = dateValue ? new Date(dateValue).toISOString() : null;
+    const { error } = await supabase
+      .from('leads')
+      .update({ follow_up_date: isoDate })
+      .eq('id', leadId);
+
+    if (error) {
+      alert(`មិនអាចកំណត់ថ្ងៃ Follow-up ភ្ញៀវបានទេ: ${error.message}`);
+      return;
+    }
+
+    setLeads((prev) =>
+      prev.map((l) => (l.id === leadId ? { ...l, follow_up_date: isoDate } : l))
+    );
+    flashNotice('✅ បានកត់ត្រាថ្ងៃ Follow-up ភ្ញៀវរួចរាល់!');
   };
 
   // Single Assign + Telegram Notify
@@ -966,8 +1077,8 @@ export default function AdminDashboardPage() {
             </div>
           )}
 
-          {/* Top KPI Summary */}
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+          {/* Top KPI Summary (Includes Today's Follow-up Summary) */}
+          <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
             <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm">
               <p className="text-[11px] text-slate-500">Leads សរុប</p>
               <p className="text-2xl font-bold text-slate-900 mt-1">{funnel.total.toLocaleString()}</p>
@@ -984,9 +1095,16 @@ export default function AdminDashboardPage() {
               <p className="text-[11px] text-emerald-700">បិទការលក់បាន</p>
               <p className="text-2xl font-bold text-emerald-600 mt-1">{funnel.closed.toLocaleString()}</p>
             </div>
-            <div className="bg-white p-4 rounded-2xl border border-[#b59472]/50 shadow-sm col-span-2 md:col-span-1">
+            <div className="bg-white p-4 rounded-2xl border border-[#b59472]/50 shadow-sm">
               <p className="text-[11px] text-[#9c7954]">Conversion Rate</p>
               <p className="text-2xl font-bold text-[#9c7954] mt-1">{funnel.closedPct}%</p>
+            </div>
+            <div className="bg-white p-4 rounded-2xl border border-sky-200/80 shadow-sm">
+              <p className="text-[11px] text-sky-700 font-semibold">Follow-up ថ្ងៃនេះ</p>
+              <p className="text-xl font-bold text-sky-700 mt-1">{teamTodaySummary.totalActions} ដង</p>
+              <p className="text-[11px] text-emerald-700 font-medium">
+                ភ្ញៀវ {teamTodaySummary.totalUniqueLeads} នាក់
+              </p>
             </div>
           </div>
 
@@ -1046,9 +1164,9 @@ export default function AdminDashboardPage() {
             <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
               <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
                 <div>
-                  <h2 className="font-bold text-slate-900 text-sm">🏆 Sales Leaderboard</h2>
+                  <h2 className="font-bold text-slate-900 text-sm">🏆 Sales Leaderboard &amp; Follow-up ថ្ងៃនេះ</h2>
                   <p className="text-xs text-slate-500 mt-0.5">
-                    ចំណាត់ថ្នាក់លក់ដាច់ប្រចាំក្រុម (តម្រៀបតាមចំនួនបិទការលក់)
+                    ចំណាត់ថ្នាក់លក់ដាច់ និងសកម្មភាព Follow-up ប្រចាំថ្ងៃ
                   </p>
                 </div>
                 <span className="text-xs font-semibold text-[#9c7954] bg-[#b59472]/10 px-2.5 py-1 rounded-full">
@@ -1065,6 +1183,8 @@ export default function AdminDashboardPage() {
                         <th className="px-4 py-2.5">#</th>
                         <th className="px-4 py-2.5">ឈ្មោះ Sales</th>
                         <th className="px-4 py-2.5 text-center">Leads សរុប</th>
+                        <th className="px-4 py-2.5 text-center text-sky-700">Follow-up (ដង)</th>
+                        <th className="px-4 py-2.5 text-center text-emerald-700">ភ្ញៀវ (នាក់)</th>
                         <th className="px-4 py-2.5 text-center">ណាត់មើល</th>
                         <th className="px-4 py-2.5 text-center">បិទការលក់</th>
                         <th className="px-4 py-2.5 text-right">Rate</th>
@@ -1082,6 +1202,12 @@ export default function AdminDashboardPage() {
                           </td>
                           <td className="px-4 py-3 text-center font-semibold text-slate-700">
                             {m.total.toLocaleString()}
+                          </td>
+                          <td className="px-4 py-3 text-center font-bold text-sky-600">
+                            {m.todayActions} ដង
+                          </td>
+                          <td className="px-4 py-3 text-center font-bold text-emerald-600">
+                            {m.todayUniqueLeads} នាក់
                           </td>
                           <td className="px-4 py-3 text-center font-semibold text-purple-700">
                             {m.viewing.toLocaleString()}
@@ -1233,6 +1359,7 @@ export default function AdminDashboardPage() {
                         <th className="px-4 py-3">គម្រោង</th>
                         <th className="px-4 py-3">ប្រភព (Source)</th>
                         <th className="px-4 py-3">ថ្ងៃចូល (Created)</th>
+                        <th className="px-4 py-3">Follow-up ភ្ញៀវ</th>
                         <th className="px-4 py-3">ស្ថានភាព</th>
                         <th className="px-4 py-3">បែងចែកឱ្យ Sales</th>
                         <th className="px-4 py-3 text-right">សកម្មភាព</th>
@@ -1270,6 +1397,14 @@ export default function AdminDashboardPage() {
                             </td>
                             <td className="px-4 py-3.5 text-xs text-slate-500 whitespace-nowrap">
                               {formatDate(lead.created_at)}
+                            </td>
+                            <td className="px-4 py-3.5 whitespace-nowrap">
+                              <input
+                                type="date"
+                                value={lead.follow_up_date ? lead.follow_up_date.split('T')[0] : ''}
+                                onChange={(e) => handleSetFollowUpDate(lead.id, e.target.value)}
+                                className="text-xs border border-slate-200 rounded-lg px-2 py-1 bg-white"
+                              />
                             </td>
                             <td className="px-4 py-3.5 whitespace-nowrap">
                               <span
@@ -1452,6 +1587,15 @@ export default function AdminDashboardPage() {
                     ))}
                   </select>
                 </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">ថ្ងៃ Follow-up ភ្ញៀវ</label>
+                <input
+                  type="date"
+                  value={formFollowUpDate}
+                  onChange={(e) => setFormFollowUpDate(e.target.value)}
+                  className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl"
+                />
               </div>
               <div>
                 <label className="block text-xs font-medium text-slate-600 mb-1">កំណត់ចំណាំ</label>
