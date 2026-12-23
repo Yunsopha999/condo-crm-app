@@ -1,33 +1,35 @@
 import { NextResponse } from 'next/server';
-import { sendTelegramMessage } from '../../../../lib/telegram';
 
 export async function POST(req: Request) {
   try {
-    const body = await req.json();
-    const { message } = body;
+    const { message, threadId } = await req.json();
 
-    if (!message || typeof message !== 'string') {
-      return NextResponse.json(
-        { error: 'Message is required' },
-        { status: 400 }
-      );
+    const token = process.env.TELEGRAM_BOT_TOKEN;
+    const chatId = process.env.TELEGRAM_CHAT_ID;
+
+    if (!token || !chatId) {
+      return NextResponse.json({ error: 'Missing Telegram env vars' }, { status: 500 });
     }
 
-    const result = await sendTelegramMessage(message);
+    const payload: Record<string, any> = {
+      chat_id: chatId,
+      text: message,
+      parse_mode: 'HTML',
+    };
 
-    if (!result.ok) {
-      return NextResponse.json(
-        { error: 'Failed to send Telegram notification' },
-        { status: 500 }
-      );
+    if (threadId) {
+      payload.message_thread_id = Number(threadId);
     }
 
-    return NextResponse.json({ success: true });
-  } catch (error) {
-    console.error('Telegram notify route error:', error);
-    return NextResponse.json(
-      { error: 'Invalid request' },
-      { status: 400 }
-    );
+    const res = await fetch(`https://api.telegram.org/bot${token}/sendMessage`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(payload),
+    });
+
+    const data = await res.json();
+    return NextResponse.json(data, { status: res.ok ? 200 : 500 });
+  } catch (err: any) {
+    return NextResponse.json({ error: err?.message || 'Unknown error' }, { status: 500 });
   }
 }

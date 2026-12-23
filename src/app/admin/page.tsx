@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import Link from 'next/link';
 import { supabase } from '../../lib/supabase';
 import { fetchAllLeads } from '../../lib/fetchAllLeads';
+import { getSalesThreadId } from '../../lib/telegramTopics';
 
 interface Lead {
   id: string;
@@ -145,11 +146,12 @@ export default function AdminDashboardPage() {
     return rep?.full_name || rep?.email?.split('@')[0] || 'Sales';
   };
 
-  const sendTelegram = (message: string) => {
+  const sendTelegram = (message: string, salesName?: string | null) => {
+    const threadId = getSalesThreadId(salesName);
     fetch('/api/telegram/notify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message }),
+      body: JSON.stringify({ message, threadId }),
     }).catch(() => {});
   };
 
@@ -379,6 +381,7 @@ export default function AdminDashboardPage() {
       };
 
       const notesText = payload.notes ? `\n📝 ចំណាំ: ${payload.notes}` : '';
+      const repName = getRepName(payload.assigned_to);
 
       if (editingLead) {
         const { error } = await supabase.from('leads').update(payload).eq('id', editingLead.id);
@@ -388,7 +391,8 @@ export default function AdminDashboardPage() {
         }
 
         sendTelegram(
-          `✏️ <b>Admin បានកែប្រែព័ត៌មានភ្ញៀវ</b>\n👤 ភ្ញៀវ: ${payload.name}\n📞 លេខ: ${payload.phone || 'N/A'}\n🏢 គម្រោង: ${payload.project || 'N/A'}\n📌 ស្ថានភាព: <b>${statusMeta(payload.status).label}</b>\n🧑‍💼 Sales: <b>${getRepName(payload.assigned_to)}</b>${notesText}`
+          `✏️ <b>Admin បានកែប្រែព័ត៌មានភ្ញៀវ</b>\n👤 ភ្ញៀវ: ${payload.name}\n📞 លេខ: ${payload.phone || 'N/A'}\n🏢 គម្រោង: ${payload.project || 'N/A'}\n📌 ស្ថានភាព: <b>${statusMeta(payload.status).label}</b>\n🧑‍💼 Sales: <b>${repName}</b>${notesText}`,
+          repName
         );
 
         flashNotice(`✅ បានកែប្រែព័ត៌មាន ${payload.name} រួចរាល់!`);
@@ -400,7 +404,8 @@ export default function AdminDashboardPage() {
         }
 
         sendTelegram(
-          `🆕 <b>Admin បានបន្ថែមអតិថិជនថ្មី</b>\n👤 ភ្ញៀវ: ${payload.name}\n📞 លេខ: ${payload.phone || 'N/A'}\n🏢 គម្រោង: ${payload.project || 'N/A'}\n📌 ស្ថានភាព: <b>${statusMeta(payload.status).label}</b>\n🧑‍💼 Sales: <b>${getRepName(payload.assigned_to)}</b>${notesText}`
+          `🆕 <b>Admin បានបន្ថែមអតិថិជនថ្មី</b>\n👤 ភ្ញៀវ: ${payload.name}\n📞 លេខ: ${payload.phone || 'N/A'}\n🏢 គម្រោង: ${payload.project || 'N/A'}\n📌 ស្ថានភាព: <b>${statusMeta(payload.status).label}</b>\n🧑‍💼 Sales: <b>${repName}</b>${notesText}`,
+          repName
         );
 
         flashNotice(`✅ បានបន្ថែមអតិថិជនថ្មី ${payload.name} រួចរាល់!`);
@@ -431,8 +436,10 @@ export default function AdminDashboardPage() {
     );
 
     const lead = leads.find((l) => l.id === leadId);
+    const repName = getRepName(val);
     sendTelegram(
-      `📢 <b>Admin បានផ្ទេរ/បែងចែក Lead!</b>\n👤 ភ្ញៀវ: ${lead?.name || 'N/A'}\n📞 លេខ: ${lead?.phone || 'N/A'}\n🧑‍💼 Sales: <b>${getRepName(val)}</b>`
+      `📢 <b>Admin បានផ្ទេរ/បែងចែក Lead!</b>\n👤 ភ្ញៀវ: ${lead?.name || 'N/A'}\n📞 លេខ: ${lead?.phone || 'N/A'}\n🧑‍💼 Sales: <b>${repName}</b>`,
+      repName
     );
 
     flashNotice('✅ បានបែងចែក Lead រួចរាល់!');
@@ -464,8 +471,10 @@ export default function AdminDashboardPage() {
         )
       );
 
+      const repName = getRepName(targetAssignee);
       sendTelegram(
-        `📢 <b>Admin បានផ្ទេរ Leads ជាក្រុម (Bulk Assign)</b>\n🔢 ចំនួន: <b>${selectedIds.length} នាក់</b>\n🧑‍💼 Sales: <b>${getRepName(targetAssignee)}</b>`
+        `📢 <b>Admin បានផ្ទេរ Leads ជាក្រុម (Bulk Assign)</b>\n🔢 ចំនួន: <b>${selectedIds.length} នាក់</b>\n🧑‍💼 Sales: <b>${repName}</b>`,
+        repName
       );
 
       flashNotice(`✅ បានផ្ទេរ Leads ចំនួន ${selectedIds.length} នាក់រួចរាល់!`);
