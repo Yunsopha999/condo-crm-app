@@ -296,16 +296,45 @@ export default function SalesWorkspacePage() {
           alert(`បរាជ័យក្នុងការកែប្រែ: ${error.message}`);
           return;
         }
+
+        // Telegram Notification ពេលចុច "កែ" -> "រក្សាទុក"
+        const assigneeText = isAdmin
+          ? `\n🧑‍💼 Sales: <b>${getRepName(payload.assigned_to)}</b>`
+          : '';
+        const notesText = payload.notes ? `\n📝 ចំណាំ: ${payload.notes}` : '';
+        fetch('/api/telegram/notify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: `✏️ <b>បានកែប្រែព័ត៌មានភ្ញៀវ</b>\n👤 ភ្ញៀវ: ${payload.name}\n📞 លេខ: ${payload.phone || 'N/A'}\n🏢 គម្រោង: ${payload.project || 'N/A'}\n📌 ស្ថានភាព: <b>${statusMeta(payload.status).label}</b>${assigneeText}${notesText}`,
+          }),
+        }).catch(() => {});
+
         flashNotice(`✅ បានកែប្រែព័ត៌មាន ${payload.name} រួចរាល់!`);
       } else {
+        const assignedTo = isAdmin ? formAssignee || null : userId || null;
         const { error } = await supabase.from('leads').insert({
           ...payload,
-          assigned_to: isAdmin ? formAssignee || null : userId || null,
+          assigned_to: assignedTo,
         });
         if (error) {
           alert(`បរាជ័យក្នុងការបន្ថែមអតិថិជន: ${error.message}`);
           return;
         }
+
+        // Telegram Notification ពេលបន្ថែមអតិថិជនថ្មី
+        const assigneeText = isAdmin
+          ? `\n🧑‍💼 Sales: <b>${getRepName(assignedTo)}</b>`
+          : `\n🧑‍💼 បន្ថែមដោយ: <b>${userName || userEmail || 'Sales'}</b>`;
+        const notesText = payload.notes ? `\n📝 ចំណាំ: ${payload.notes}` : '';
+        fetch('/api/telegram/notify', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: `🆕 <b>មានអតិថិជនថ្មី (New Lead)</b>\n👤 ភ្ញៀវ: ${payload.name}\n📞 លេខ: ${payload.phone || 'N/A'}\n🏢 គម្រោង: ${payload.project || 'N/A'}\n📌 ស្ថានភាព: <b>${statusMeta(payload.status).label}</b>${assigneeText}${notesText}`,
+          }),
+        }).catch(() => {});
+
         flashNotice(`✅ បានបន្ថែមអតិថិជនថ្មី ${payload.name} រួចរាល់!`);
       }
       setShowModal(false);
