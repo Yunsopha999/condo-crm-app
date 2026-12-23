@@ -122,9 +122,35 @@ export default function AdminDashboardPage() {
   const [bulkSalesId, setBulkSalesId] = useState('');
   const [bulkBusy, setBulkBusy] = useState(false);
 
+  // Add / Edit Lead Modal
+  const [showModal, setShowModal] = useState(false);
+  const [editingLead, setEditingLead] = useState<Lead | null>(null);
+  const [formName, setFormName] = useState('');
+  const [formPhone, setFormPhone] = useState('');
+  const [formProject, setFormProject] = useState('L Tower 1');
+  const [formSource, setFormSource] = useState('Facebook Page');
+  const [formStatus, setFormStatus] = useState('new');
+  const [formAssignee, setFormAssignee] = useState('');
+  const [formNotes, setFormNotes] = useState('');
+  const [saving, setSaving] = useState(false);
+
   const flashNotice = (msg: string) => {
     setNoticeMsg(msg);
     setTimeout(() => setNoticeMsg(null), 5000);
+  };
+
+  const getRepName = (repId?: string | null) => {
+    if (!repId) return 'មិនទាន់ចែក (Unassigned)';
+    const rep = profiles.find((p) => p.id === repId);
+    return rep?.full_name || rep?.email?.split('@')[0] || 'Sales';
+  };
+
+  const sendTelegram = (message: string) => {
+    fetch('/api/telegram/notify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ message }),
+    }).catch(() => {});
   };
 
   const loadData = async () => {
@@ -311,7 +337,83 @@ export default function AdminDashboardPage() {
     );
   };
 
-  // Single Assign
+  // Open Add / Edit Modal
+  const openAddModal = () => {
+    setEditingLead(null);
+    setFormName('');
+    setFormPhone('');
+    setFormProject('L Tower 1');
+    setFormSource('Facebook Page');
+    setFormStatus('new');
+    setFormAssignee('');
+    setFormNotes('');
+    setShowModal(true);
+  };
+
+  const openEditModal = (lead: Lead) => {
+    setEditingLead(lead);
+    setFormName(lead.name || '');
+    setFormPhone(lead.phone || '');
+    setFormProject(lead.project || 'L Tower 1');
+    setFormSource(lead.source || 'Facebook Page');
+    setFormStatus((lead.status || 'new').toLowerCase());
+    setFormAssignee(lead.assigned_to || '');
+    setFormNotes(lead.notes || '');
+    setShowModal(true);
+  };
+
+  // Save Lead (Add / Edit) + Telegram Notify
+  const handleSaveLead = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!formName.trim()) return;
+    setSaving(true);
+    try {
+      const payload = {
+        name: formName.trim(),
+        phone: formPhone.trim() || null,
+        project: formProject,
+        source: formSource,
+        status: formStatus,
+        notes: formNotes.trim() || null,
+        assigned_to: formAssignee || null,
+      };
+
+      const notesText = payload.notes ? `\n📝 ចំណាំ: ${payload.notes}` : '';
+
+      if (editingLead) {
+        const { error } = await supabase.from('leads').update(payload).eq('id', editingLead.id);
+        if (error) {
+          alert(`បរាជ័យក្នុងការកែប្រែ: ${error.message}`);
+          return;
+        }
+
+        sendTelegram(
+          `✏️ <b>Admin បានកែប្រែព័ត៌មានភ្ញៀវ</b>\n👤 ភ្ញៀវ: ${payload.name}\n📞 លេខ: ${payload.phone || 'N/A'}\n🏢 គម្រោង: ${payload.project || 'N/A'}\n📌 ស្ថានភាព: <b>${statusMeta(payload.status).label}</b>\n🧑‍💼 Sales: <b>${getRepName(payload.assigned_to)}</b>${notesText}`
+        );
+
+        flashNotice(`✅ បានកែប្រែព័ត៌មាន ${payload.name} រួចរាល់!`);
+      } else {
+        const { error } = await supabase.from('leads').insert(payload);
+        if (error) {
+          alert(`បរាជ័យក្នុងការបន្ថែមអតិថិជន: ${error.message}`);
+          return;
+        }
+
+        sendTelegram(
+          `🆕 <b>Admin បានបន្ថែមអតិថិជនថ្មី</b>\n👤 ភ្ញៀវ: ${payload.name}\n📞 លេខ: ${payload.phone || 'N/A'}\n🏢 គម្រោង: ${payload.project || 'N/A'}\n📌 ស្ថានភាព: <b>${statusMeta(payload.status).label}</b>\n🧑‍💼 Sales: <b>${getRepName(payload.assigned_to)}</b>${notesText}`
+        );
+
+        flashNotice(`✅ បានបន្ថែមអតិថិជនថ្មី ${payload.name} រួចរាល់!`);
+      }
+
+      setShowModal(false);
+      loadData();
+    } finally {
+      setSaving(false);
+    }
+  };
+
+  // Single Assign + Telegram Notify
   const handleAssignLead = async (leadId: string, newAssigneeId: string) => {
     const val = newAssigneeId || null;
     const { error } = await supabase
@@ -327,10 +429,16 @@ export default function AdminDashboardPage() {
     setLeads((prev) =>
       prev.map((l) => (l.id === leadId ? { ...l, assigned_to: val } : l))
     );
+
+    const lead = leads.find((l) => l.id === leadId);
+    sendTelegram(
+      `📢 <b>Admin បានផ្ទេរ/បែងចែក Lead!</b>\n👤 ភ្ញៀវ: ${lead?.name || 'N/A'}\n📞 លេខ: ${lead?.phone || 'N/A'}\n🧑‍💼 Sales: <b>${getRepName(val)}</b>`
+    );
+
     flashNotice('✅ បានបែងចែក Lead រួចរាល់!');
   };
 
-  // Bulk Assign
+  // Bulk Assign + Telegram Notify
   const handleBulkAssign = async () => {
     if (selectedIds.length === 0) return;
     if (!bulkSalesId) {
@@ -355,6 +463,11 @@ export default function AdminDashboardPage() {
           selectedIds.includes(l.id) ? { ...l, assigned_to: targetAssignee } : l
         )
       );
+
+      sendTelegram(
+        `📢 <b>Admin បានផ្ទេរ Leads ជាក្រុម (Bulk Assign)</b>\n🔢 ចំនួន: <b>${selectedIds.length} នាក់</b>\n🧑‍💼 Sales: <b>${getRepName(targetAssignee)}</b>`
+      );
+
       flashNotice(`✅ បានផ្ទេរ Leads ចំនួន ${selectedIds.length} នាក់រួចរាល់!`);
       setSelectedIds([]);
       setBulkSalesId('');
@@ -399,7 +512,7 @@ export default function AdminDashboardPage() {
     }
   };
 
-  // Auto-Assign (Round-Robin)
+  // Auto-Assign (Round-Robin) + Telegram Notify
   const handleAutoAssign = async () => {
     const unassignedLeads = leads.filter((l) => !l.assigned_to);
     if (unassignedLeads.length === 0) {
@@ -438,6 +551,10 @@ export default function AdminDashboardPage() {
         }
       }
 
+      sendTelegram(
+        `⚡ <b>Admin បាន Auto-Assign Leads</b>\n🔢 ចំនួន: <b>${unassignedLeads.length} នាក់</b>\n👥 បែងចែកស្មើភាពទៅ Sales: <b>${salesTeam.length} នាក់</b>`
+      );
+
       flashNotice(
         `✅ បានបែងចែក ${unassignedLeads.length} Leads ទៅឱ្យក្រុម Sales ដោយស្វ័យប្រវត្តិរួចរាល់!`
       );
@@ -449,7 +566,7 @@ export default function AdminDashboardPage() {
     }
   };
 
-  // Import CSV Leads (Batch insert + Auto-Assign by email)
+  // Import CSV Leads (Batch insert + Auto-Assign by email) + Telegram Notify
   const handleImportCSV = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -535,6 +652,12 @@ export default function AdminDashboardPage() {
           return;
         }
       }
+
+      sendTelegram(
+        `📥 <b>Admin បាន Import CSV Leads ថ្មី</b>\n🔢 សរុប: <b>${rowsToInsert.length} នាក់</b>${
+          autoAssignedCount > 0 ? `\n🧑‍💼 Auto-Assign តាម Email: <b>${autoAssignedCount} នាក់</b>` : ''
+        }`
+      );
 
       if (autoAssignedCount > 0) {
         flashNotice(
@@ -811,6 +934,13 @@ export default function AdminDashboardPage() {
                 className="px-3.5 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-xl hover:bg-slate-100 transition"
               >
                 ↻ ផ្ទុកឡើងវិញ
+              </button>
+              <button
+                type="button"
+                onClick={openAddModal}
+                className="px-4 py-2 text-xs font-semibold bg-[#b59472] text-white rounded-xl hover:bg-[#a1805f] transition shadow-sm"
+              >
+                + បន្ថែមអតិថិជនថ្មី
               </button>
             </div>
           </div>
@@ -1096,7 +1226,7 @@ export default function AdminDashboardPage() {
                         <th className="px-4 py-3">ថ្ងៃចូល (Created)</th>
                         <th className="px-4 py-3">ស្ថានភាព</th>
                         <th className="px-4 py-3">បែងចែកឱ្យ Sales</th>
-                        <th className="px-4 py-3 text-right">លុប</th>
+                        <th className="px-4 py-3 text-right">សកម្មភាព</th>
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-slate-100">
@@ -1160,13 +1290,22 @@ export default function AdminDashboardPage() {
                               </select>
                             </td>
                             <td className="px-4 py-3.5 text-right whitespace-nowrap">
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteLead(lead)}
-                                className="px-2.5 py-1.5 text-xs font-medium text-red-600 bg-red-50 border border-red-100 rounded-lg hover:bg-red-100 transition"
-                              >
-                                លុប
-                              </button>
+                              <div className="inline-flex items-center gap-1.5">
+                                <button
+                                  type="button"
+                                  onClick={() => openEditModal(lead)}
+                                  className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 transition"
+                                >
+                                  កែ
+                                </button>
+                                <button
+                                  type="button"
+                                  onClick={() => handleDeleteLead(lead)}
+                                  className="px-2.5 py-1.5 text-xs font-medium text-red-600 bg-red-50 border border-red-100 rounded-lg hover:bg-red-100 transition"
+                                >
+                                  លុប
+                                </button>
+                              </div>
                             </td>
                           </tr>
                         );
@@ -1214,6 +1353,127 @@ export default function AdminDashboardPage() {
           <p className="text-center text-xs text-slate-400 pt-2">© 2026 L Tower</p>
         </div>
       </main>
+
+      {/* Add / Edit Lead Modal */}
+      {showModal && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-4">
+          <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-100 p-6">
+            <h3 className="text-lg font-bold text-slate-900 mb-4">
+              {editingLead ? 'កែប្រែព័ត៌មានអតិថិជន' : 'បន្ថែមអតិថិជនថ្មី'}
+            </h3>
+            <form onSubmit={handleSaveLead} className="space-y-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">ឈ្មោះអតិថិជន *</label>
+                <input
+                  type="text"
+                  required
+                  value={formName}
+                  onChange={(e) => setFormName(e.target.value)}
+                  className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">លេខទូរស័ព្ទ</label>
+                <input
+                  type="text"
+                  value={formPhone}
+                  onChange={(e) => setFormPhone(e.target.value)}
+                  className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl"
+                />
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">គម្រោង</label>
+                  <select
+                    value={formProject}
+                    onChange={(e) => setFormProject(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+                  >
+                    {PROJECT_OPTIONS.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">ប្រភព (Source)</label>
+                  <select
+                    value={formSource}
+                    onChange={(e) => setFormSource(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+                  >
+                    {SOURCE_OPTIONS.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">ស្ថានភាព</label>
+                  <select
+                    value={formStatus}
+                    onChange={(e) => setFormStatus(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+                  >
+                    {STATUS_OPTIONS.map((s) => (
+                      <option key={s.value} value={s.value}>
+                        {s.label}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                    បែងចែកឱ្យ Sales
+                  </label>
+                  <select
+                    value={formAssignee}
+                    onChange={(e) => setFormAssignee(e.target.value)}
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+                  >
+                    <option value="">-- មិនទាន់ចែក --</option>
+                    {salesTeam.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.full_name || m.email}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">កំណត់ចំណាំ</label>
+                <textarea
+                  rows={3}
+                  value={formNotes}
+                  onChange={(e) => setFormNotes(e.target.value)}
+                  className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl"
+                />
+              </div>
+              <div className="flex justify-end gap-2 pt-3">
+                <button
+                  type="button"
+                  onClick={() => setShowModal(false)}
+                  disabled={saving}
+                  className="px-4 py-2 text-sm border border-slate-200 rounded-xl"
+                >
+                  បោះបង់
+                </button>
+                <button
+                  type="submit"
+                  disabled={saving}
+                  className="px-5 py-2 text-sm font-semibold bg-[#b59472] text-white rounded-xl hover:bg-[#a1805f] disabled:opacity-60"
+                >
+                  {saving ? 'កំពុងរក្សាទុក...' : 'រក្សាទុក'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }
