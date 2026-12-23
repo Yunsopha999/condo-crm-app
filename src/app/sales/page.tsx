@@ -300,7 +300,7 @@ export default function SalesWorkspacePage() {
         // Telegram Notification ពេលចុច "កែ" -> "រក្សាទុក"
         const assigneeText = isAdmin
           ? `\n🧑‍💼 Sales: <b>${getRepName(payload.assigned_to)}</b>`
-          : '';
+          : `\n🧑‍💼 កែប្រែដោយ: <b>${userName || userEmail || 'Sales'}</b>`;
         const notesText = payload.notes ? `\n📝 ចំណាំ: ${payload.notes}` : '';
         fetch('/api/telegram/notify', {
           method: 'POST',
@@ -359,7 +359,7 @@ export default function SalesWorkspacePage() {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        message: `🔄 <b>Sales Update ស្ថានភាពភ្ញៀវ</b>\n👤 ភ្ញៀវ: ${updatedLead?.name || 'N/A'}\n📞 លេខ: ${updatedLead?.phone || 'N/A'}\n📌 ស្ថានភាពថ្មី: <b>${statusMeta(newStatus).label}</b>`,
+        message: `🔄 <b>Sales Update ស្ថានភាពភ្ញៀវ</b>\n👤 ភ្ញៀវ: ${updatedLead?.name || 'N/A'}\n📞 លេខ: ${updatedLead?.phone || 'N/A'}\n📌 ស្ថានភាពថ្មី: <b>${statusMeta(newStatus).label}</b>\n🧑‍💼 កែប្រែដោយ: <b>${userName || userEmail || 'Sales'}</b>`,
       }),
     }).catch(() => {});
   };
