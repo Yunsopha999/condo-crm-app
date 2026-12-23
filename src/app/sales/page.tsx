@@ -4,6 +4,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { supabase } from '../../lib/supabase';
 import { fetchAllLeads } from '../../lib/fetchAllLeads';
+import { getSalesThreadId } from '../../lib/telegramTopics';
 
 interface Lead {
   id: string;
@@ -298,6 +299,7 @@ export default function SalesWorkspacePage() {
         }
 
         // Telegram Notification ពេលចុច "កែ" -> "រក្សាទុក"
+        const targetRepName = isAdmin ? getRepName(payload.assigned_to) : userName || userEmail || 'Sales';
         const assigneeText = isAdmin
           ? `\n🧑‍💼 Sales: <b>${getRepName(payload.assigned_to)}</b>`
           : `\n🧑‍💼 កែប្រែដោយ: <b>${userName || userEmail || 'Sales'}</b>`;
@@ -307,6 +309,7 @@ export default function SalesWorkspacePage() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             message: `✏️ <b>បានកែប្រែព័ត៌មានភ្ញៀវ</b>\n👤 ភ្ញៀវ: ${payload.name}\n📞 លេខ: ${payload.phone || 'N/A'}\n🏢 គម្រោង: ${payload.project || 'N/A'}\n📌 ស្ថានភាព: <b>${statusMeta(payload.status).label}</b>${assigneeText}${notesText}`,
+            threadId: getSalesThreadId(targetRepName),
           }),
         }).catch(() => {});
 
@@ -323,6 +326,7 @@ export default function SalesWorkspacePage() {
         }
 
         // Telegram Notification ពេលបន្ថែមអតិថិជនថ្មី
+        const targetRepName = isAdmin ? getRepName(assignedTo) : userName || userEmail || 'Sales';
         const assigneeText = isAdmin
           ? `\n🧑‍💼 Sales: <b>${getRepName(assignedTo)}</b>`
           : `\n🧑‍💼 បន្ថែមដោយ: <b>${userName || userEmail || 'Sales'}</b>`;
@@ -332,6 +336,7 @@ export default function SalesWorkspacePage() {
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
             message: `🆕 <b>មានអតិថិជនថ្មី (New Lead)</b>\n👤 ភ្ញៀវ: ${payload.name}\n📞 លេខ: ${payload.phone || 'N/A'}\n🏢 គម្រោង: ${payload.project || 'N/A'}\n📌 ស្ថានភាព: <b>${statusMeta(payload.status).label}</b>${assigneeText}${notesText}`,
+            threadId: getSalesThreadId(targetRepName),
           }),
         }).catch(() => {});
 
@@ -355,11 +360,15 @@ export default function SalesWorkspacePage() {
     );
     flashNotice('✅ បានផ្លាស់ប្តូរស្ថានភាពរួចរាល់!');
     const updatedLead = leads.find((l) => l.id === leadId);
+    const targetRepName = isAdmin
+      ? getRepName(updatedLead?.assigned_to)
+      : userName || userEmail || 'Sales';
     fetch('/api/telegram/notify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
         message: `🔄 <b>Sales Update ស្ថានភាពភ្ញៀវ</b>\n👤 ភ្ញៀវ: ${updatedLead?.name || 'N/A'}\n📞 លេខ: ${updatedLead?.phone || 'N/A'}\n📌 ស្ថានភាពថ្មី: <b>${statusMeta(newStatus).label}</b>\n🧑‍💼 កែប្រែដោយ: <b>${userName || userEmail || 'Sales'}</b>`,
+        threadId: getSalesThreadId(targetRepName),
       }),
     }).catch(() => {});
   };
@@ -376,11 +385,13 @@ export default function SalesWorkspacePage() {
     );
     const reassignedLead = leads.find((l) => l.id === leadId);
     const assignee = profiles.find((pr) => pr.id === val);
+    const repDisplayName = assignee?.full_name || assignee?.email || 'Unassigned';
     fetch('/api/telegram/notify', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({
-        message: `📢 <b>មាន Lead ត្រូវបានផ្ទេរ/បែងចែក!</b>\n👤 ភ្ញៀវ: ${reassignedLead?.name || 'N/A'}\n📞 លេខ: ${reassignedLead?.phone || 'N/A'}\n🧑‍💼 Sales: <b>${assignee?.full_name || assignee?.email || 'Unassigned'}</b>`,
+        message: `📢 <b>មាន Lead ត្រូវបានផ្ទេរ/បែងចែក!</b>\n👤 ភ្ញៀវ: ${reassignedLead?.name || 'N/A'}\n📞 លេខ: ${reassignedLead?.phone || 'N/A'}\n🧑‍💼 Sales: <b>${repDisplayName}</b>`,
+        threadId: getSalesThreadId(repDisplayName),
       }),
     }).catch(() => {});
     flashNotice('✅ បានផ្ទេរ Lead ទៅ Sales ថ្មីរួចរាល់!');
