@@ -526,12 +526,48 @@ export default function SalesWorkspacePage() {
         prev.map((l) => (l.id === leadId ? { ...l, follow_up_date: isoDate, updated_at: nowIso } : l))
       )
     );
+
     await logFollowUpActivity(
       leadId,
       userId,
       'next_follow_up',
       dateValue ? `ណាត់ Follow-up ថ្ងៃ ${dateValue}` : 'លុបថ្ងៃ Follow-up'
     );
+
+    // ១. រាប់ចំនួនដងសរុបដែលភ្ញៀវនេះត្រូវបាន Follow-up (ពីតារាង follow_up_logs)
+    const { count: leadTotalCount } = await supabase
+      .from('follow_up_logs')
+      .select('id', { count: 'exact', head: true })
+      .eq('lead_id', leadId);
+
+    // ២. រាប់សរុបថ្ងៃនេះរបស់ Sales ម្នាក់នេះ (បានប៉ុន្មានដង និងប៉ុន្មាននាក់)
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const { data: myTodayLogs } = await supabase
+      .from('follow_up_logs')
+      .select('lead_id')
+      .eq('sales_id', userId)
+      .gte('created_at', startOfToday.toISOString());
+
+    const todayActions = myTodayLogs?.length || 1;
+    const todayUniqueLeads =
+      new Set((myTodayLogs || []).map((r) => r.lead_id).filter(Boolean)).size || 1;
+
+    // ៣. ផ្ញើសារចូល Telegram Topic របស់ Sales
+    const updatedLead = leads.find((l) => l.id === leadId);
+    const targetRepName = isAdmin
+      ? getRepName(updatedLead?.assigned_to)
+      : userName || userEmail || 'Sales';
+
+    fetch('/api/telegram/notify', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: `📅 <b>Follow-up ភ្ញៀវ</b>\n👤 ភ្ញៀវ: ${updatedLead?.name || 'N/A'}\n📞 លេខ: ${updatedLead?.phone || 'N/A'}\n🏢 គម្រោង: ${updatedLead?.project || 'L Tower'}\n🗓 ថ្ងៃ Follow-up: <b>${dateValue || 'បានលុប'}</b>\n🔁 ភ្ញៀវនេះ Follow-up បាន: <b>${leadTotalCount ?? 1} ដង</b>\n📊 សរុបថ្ងៃនេះ: <b>${todayUniqueLeads} នាក់ (${todayActions} ដង)</b>\n🧑‍💼 Sales: <b>${targetRepName}</b>`,
+        threadId: getSalesThreadId(targetRepName),
+      }),
+    }).catch(() => {});
+
     flashNotice('✅ បានកត់ត្រាថ្ងៃ Follow-up រួចរាល់!');
   };
 
