@@ -3,7 +3,6 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import Link from 'next/link';
 import { supabase } from '../../lib/supabase';
-import { fetchAllLeads } from '../../lib/fetchAllLeads';
 import { getSalesThreadId } from '../../lib/telegramTopics';
 
 interface Lead {
@@ -15,6 +14,7 @@ interface Lead {
   notes?: string | null;
   assigned_to?: string | null;
   follow_up_date?: string | null;
+  updated_at?: string | null;
   created_at?: string;
 }
 
@@ -29,6 +29,12 @@ interface UnitLite {
   id: string;
   project?: string | null;
   status?: string | null;
+}
+
+interface FollowUpLogRow {
+  lead_id: string | null;
+  sales_id: string | null;
+  created_at: string;
 }
 
 const PROJECT_OPTIONS = ['L Tower 1', 'L Tower 2', 'L Tower 3'];
@@ -56,6 +62,35 @@ const statusMeta = (status?: string | null) => {
   return STATUS_OPTIONS.find((o) => o.value === s) || STATUS_OPTIONS[0];
 };
 
+const getFollowUpAlert = (lead: Lead) => {
+  const status = (lead.status || 'new').toLowerCase();
+  if (status === 'closed' || status === 'lost') return null;
+
+  const now = new Date();
+  if (lead.follow_up_date) {
+    const target = new Date(lead.follow_up_date);
+    const diffHours = (target.getTime() - now.getTime()) / (1000 * 60 * 60);
+    if (diffHours < 0) {
+      return { label: '⚠️ ហួសថ្ងៃ Follow-up', badge: 'bg-red-50 text-red-700 border-red-200' };
+    }
+    if (diffHours <= 24) {
+      return { label: '🔔 ត្រូវ Follow-up ថ្ងៃនេះ', badge: 'bg-amber-50 text-amber-800 border-amber-300' };
+    }
+  }
+
+  const refDate = lead.updated_at || lead.created_at;
+  if (refDate) {
+    const days = (now.getTime() - new Date(refDate).getTime()) / (1000 * 60 * 60 * 24);
+    if (days >= 3) {
+      return {
+        label: `⏰ ខានទាក់ទង ${Math.floor(days)} ថ្ងៃ`,
+        badge: 'bg-orange-50 text-orange-700 border-orange-200',
+      };
+    }
+  }
+  return null;
+};
+
 const deduplicateLeadsById = (rows: Lead[]): Lead[] => {
   const map = new Map<string, Lead>();
   rows.forEach((row, index) => {
@@ -66,6 +101,33 @@ const deduplicateLeadsById = (rows: Lead[]): Lead[] => {
   });
   return Array.from(map.values());
 };
+
+// ទាញ Leads លឿនបំផុត (យកតែ column ចាំបាច់ មិនទាញ notes វែងៗមកនាំឱ្យធ្ងន់)
+async function fetchLeadsFast(): Promise<Lead[]> {
+  const PAGE_SIZE = 1000;
+  let all: Lead[] = [];
+  let from = 0;
+
+  while (true) {
+    const { data, error } = await supabase
+      .from('leads')
+      .select('id, name, phone, project, status, assigned_to, follow_up_date, updated_at, created_at')
+      .order('created_at', { ascending: false })
+      .range(from, from + PAGE_SIZE - 1);
+
+    if (error) {
+      throw error;
+    }
+
+    if (!data || data.length === 0) break;
+    all = all.concat(data);
+
+    if (data.length < PAGE_SIZE) break;
+    from += PAGE_SIZE;
+  }
+
+  return all;
+}
 
 export default function SalesWorkspacePage() {
   // Navigation Tab inside /sales
@@ -83,6 +145,7 @@ export default function SalesWorkspacePage() {
   const [leads, setLeads] = useState<Lead[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [units, setUnits] = useState<UnitLite[]>([]);
+  const [todayLogs, setTodayLogs] = useState<FollowUpLogRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
@@ -104,6 +167,7 @@ export default function SalesWorkspacePage() {
   const [formProject, setFormProject] = useState('L Tower 1');
   const [formStatus, setFormStatus] = useState('new');
   const [formAssignee, setFormAssignee] = useState('');
+  const [formFollowUpDate, setFormFollowUpDate] = useState('');
   const [formNotes, setFormNotes] = useState('');
   const [saving, setSaving] = useState(false);
 
@@ -112,6 +176,42 @@ export default function SalesWorkspacePage() {
   const flashNotice = (msg: string) => {
     setNoticeMsg(msg);
     setTimeout(() => setNoticeMsg(null), 3500);
+  };
+
+  // Helper សម្រាប់កត់ត្រាប្រវត្តិ Follow-up ចូល Supabase
+  const logFollowUpActivity = async (
+    leadId: string,
+    salesId: string,
+    actionType: string,
+    note?: string
+  ) => {
+    if (!salesId) return;
+    const { error } = await supabase.from('follow_up_logs').insert({
+      lead_id: leadId,
+      sales_id: salesId,
+      action_type: actionType,
+      note: note || null,
+    });
+    if (error) {
+      console.error('Error logging follow-up:', error?.message || error);
+      return;
+    }
+    setTodayLogs((prev) => [
+      ...prev,
+      { lead_id: leadId, sales_id: salesId, created_at: new Date().toISOString() },
+    ]);
+  };
+
+  const loadTodayLogs = async () => {
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    const { data, error } = await supabase
+      .from('follow_up_logs')
+      .select('lead_id, sales_id, created_at')
+      .gte('created_at', startOfToday.toISOString());
+    if (!error && data) {
+      setTodayLogs(data);
+    }
   };
 
   const loadData = async () => {
@@ -147,20 +247,28 @@ export default function SalesWorkspacePage() {
       setUserName(displayName);
       setUserRole(role);
 
-      const leadsData = await fetchAllLeads(supabase);
+      // ទាញទិន្នន័យទាំងអស់ព្រមគ្នាដោយប្រើ fetchLeadsFast
+      const [leadsData, profilesRes, unitsRes] = await Promise.all([
+        fetchLeadsFast(),
+        role === 'admin'
+          ? supabase
+              .from('profiles')
+              .select('id, full_name, email, role')
+              .order('full_name', { ascending: true })
+          : Promise.resolve({ data: [] as Profile[] }),
+        supabase.from('units').select('id, project, status'),
+        loadTodayLogs(),
+      ]);
+
       setLeads(deduplicateLeadsById(leadsData || []));
       setCurrentPage(1);
 
-      if (role === 'admin') {
-        const { data: profilesData } = await supabase
-          .from('profiles')
-          .select('id, full_name, email, role')
-          .order('full_name', { ascending: true });
-        setProfiles(profilesData || []);
+      if (role === 'admin' && profilesRes.data) {
+        setProfiles(profilesRes.data);
       }
-
-      const { data: unitsData } = await supabase.from('units').select('id, project, status');
-      setUnits(unitsData || []);
+      if (unitsRes.data) {
+        setUnits(unitsRes.data);
+      }
     } catch (err: any) {
       setErrorMsg(err?.message || 'មានបញ្ហាក្នុងការទាញទិន្នន័យ');
     } finally {
@@ -188,13 +296,34 @@ export default function SalesWorkspacePage() {
   };
 
   const scopedLeads = useMemo(() => {
-    const base = !isAdmin || selectedRepId === 'all'
-      ? leads
-      : selectedRepId === 'unassigned'
-      ? leads.filter((l) => !l.assigned_to)
-      : leads.filter((l) => l.assigned_to === selectedRepId);
+    const base =
+      !isAdmin || selectedRepId === 'all'
+        ? leads
+        : selectedRepId === 'unassigned'
+        ? leads.filter((l) => !l.assigned_to)
+        : leads.filter((l) => l.assigned_to === selectedRepId);
     return deduplicateLeadsById(base);
   }, [leads, isAdmin, selectedRepId]);
+
+  // ស្ថិតិ Follow-up ថ្ងៃនេះ (ចំនួនដង និងចំនួនភ្ញៀវ)
+  const todayFollowUpSummary = useMemo(() => {
+    const scopedLogs =
+      !isAdmin || selectedRepId === 'all'
+        ? todayLogs
+        : selectedRepId === 'unassigned'
+        ? []
+        : todayLogs.filter((row) => row.sales_id === selectedRepId);
+
+    const uniqueLeadIds = new Set<string>();
+    scopedLogs.forEach((row) => {
+      if (row.lead_id) uniqueLeadIds.add(row.lead_id);
+    });
+
+    return {
+      totalActions: scopedLogs.length,
+      uniqueLeads: uniqueLeadIds.size,
+    };
+  }, [todayLogs, isAdmin, selectedRepId]);
 
   const kpi = useMemo(() => {
     const total = scopedLeads.length;
@@ -234,8 +363,7 @@ export default function SalesWorkspacePage() {
         !q ||
         (l.name || '').toLowerCase().includes(q) ||
         (l.phone || '').toLowerCase().includes(q) ||
-        (l.project || '').toLowerCase().includes(q) ||
-        (l.notes || '').toLowerCase().includes(q);
+        (l.project || '').toLowerCase().includes(q);
       const matchStatus =
         statusFilter === 'all' || (l.status || 'new').toLowerCase() === statusFilter;
       const matchProject = projectFilter === 'all' || l.project === projectFilter;
@@ -260,19 +388,31 @@ export default function SalesWorkspacePage() {
         ? selectedRepId
         : userId
     );
+    setFormFollowUpDate('');
     setFormNotes('');
     setShowModal(true);
   };
 
-  const openEditModal = (lead: Lead) => {
+  const openEditModal = async (lead: Lead) => {
     setEditingLead(lead);
     setFormName(lead.name || '');
     setFormPhone(lead.phone || '');
     setFormProject(lead.project || 'L Tower 1');
     setFormStatus((lead.status || 'new').toLowerCase());
     setFormAssignee(lead.assigned_to || '');
+    setFormFollowUpDate(lead.follow_up_date ? lead.follow_up_date.split('T')[0] : '');
     setFormNotes(lead.notes || '');
     setShowModal(true);
+
+    // ទាញ notes របស់ភ្ញៀវនាក់នេះតែម្នាក់គត់ពេលបើកផ្ទាំងកែប្រែ
+    const { data } = await supabase
+      .from('leads')
+      .select('notes')
+      .eq('id', lead.id)
+      .single();
+    if (data && data.notes !== undefined) {
+      setFormNotes(data.notes || '');
+    }
   };
 
   const handleSaveLead = async (e: React.FormEvent) => {
@@ -280,12 +420,15 @@ export default function SalesWorkspacePage() {
     if (!formName.trim()) return;
     setSaving(true);
     try {
+      const nowIso = new Date().toISOString();
       const payload: any = {
         name: formName.trim(),
         phone: formPhone.trim() || null,
         project: formProject,
         status: formStatus,
+        follow_up_date: formFollowUpDate ? new Date(formFollowUpDate).toISOString() : null,
         notes: formNotes.trim() || null,
+        updated_at: nowIso,
       };
       if (isAdmin) {
         payload.assigned_to = formAssignee || null;
@@ -298,8 +441,16 @@ export default function SalesWorkspacePage() {
           return;
         }
 
-        // Telegram Notification ពេលចុច "កែ" -> "រក្សាទុក"
-        const targetRepName = isAdmin ? getRepName(payload.assigned_to) : userName || userEmail || 'Sales';
+        await logFollowUpActivity(
+          editingLead.id,
+          userId,
+          'edit_lead',
+          formFollowUpDate ? `កែប្រែ និងណាត់ Follow-up ថ្ងៃ ${formFollowUpDate}` : 'កែប្រែព័ត៌មានភ្ញៀវ'
+        );
+
+        const targetRepName = isAdmin
+          ? getRepName(payload.assigned_to)
+          : userName || userEmail || 'Sales';
         const assigneeText = isAdmin
           ? `\n🧑‍💼 Sales: <b>${getRepName(payload.assigned_to)}</b>`
           : `\n🧑‍💼 កែប្រែដោយ: <b>${userName || userEmail || 'Sales'}</b>`;
@@ -316,16 +467,24 @@ export default function SalesWorkspacePage() {
         flashNotice(`✅ បានកែប្រែព័ត៌មាន ${payload.name} រួចរាល់!`);
       } else {
         const assignedTo = isAdmin ? formAssignee || null : userId || null;
-        const { error } = await supabase.from('leads').insert({
-          ...payload,
-          assigned_to: assignedTo,
-        });
+        const { data: inserted, error } = await supabase
+          .from('leads')
+          .insert({
+            ...payload,
+            assigned_to: assignedTo,
+          })
+          .select('id')
+          .single();
+
         if (error) {
           alert(`បរាជ័យក្នុងការបន្ថែមអតិថិជន: ${error.message}`);
           return;
         }
 
-        // Telegram Notification ពេលបន្ថែមអតិថិជនថ្មី
+        if (inserted?.id) {
+          await logFollowUpActivity(inserted.id, userId, 'create_lead', 'បន្ថែមអតិថិជនថ្មី');
+        }
+
         const targetRepName = isAdmin ? getRepName(assignedTo) : userName || userEmail || 'Sales';
         const assigneeText = isAdmin
           ? `\n🧑‍💼 Sales: <b>${getRepName(assignedTo)}</b>`
@@ -349,16 +508,51 @@ export default function SalesWorkspacePage() {
     }
   };
 
+  const handleSetFollowUpDate = async (leadId: string, dateValue: string) => {
+    const isoDate = dateValue ? new Date(dateValue).toISOString() : null;
+    const nowIso = new Date().toISOString();
+    const { error } = await supabase
+      .from('leads')
+      .update({ follow_up_date: isoDate, updated_at: nowIso })
+      .eq('id', leadId);
+
+    if (error) {
+      alert(`មិនអាចកំណត់ថ្ងៃ Follow-up បានទេ: ${error.message}`);
+      return;
+    }
+
+    setLeads((prev) =>
+      deduplicateLeadsById(
+        prev.map((l) => (l.id === leadId ? { ...l, follow_up_date: isoDate, updated_at: nowIso } : l))
+      )
+    );
+    await logFollowUpActivity(
+      leadId,
+      userId,
+      'next_follow_up',
+      dateValue ? `ណាត់ Follow-up ថ្ងៃ ${dateValue}` : 'លុបថ្ងៃ Follow-up'
+    );
+    flashNotice('✅ បានកត់ត្រាថ្ងៃ Follow-up រួចរាល់!');
+  };
+
   const handleQuickStatus = async (leadId: string, newStatus: string) => {
-    const { error } = await supabase.from('leads').update({ status: newStatus }).eq('id', leadId);
+    const nowIso = new Date().toISOString();
+    const { error } = await supabase
+      .from('leads')
+      .update({ status: newStatus, updated_at: nowIso })
+      .eq('id', leadId);
     if (error) {
       alert(`Error: ${error.message}`);
       return;
     }
     setLeads((prev) =>
-      deduplicateLeadsById(prev.map((l) => (l.id === leadId ? { ...l, status: newStatus } : l)))
+      deduplicateLeadsById(
+        prev.map((l) => (l.id === leadId ? { ...l, status: newStatus, updated_at: nowIso } : l))
+      )
     );
+    await logFollowUpActivity(leadId, userId, 'status_change', `ប្តូរស្ថានភាពជា ${newStatus}`);
     flashNotice('✅ បានផ្លាស់ប្តូរស្ថានភាពរួចរាល់!');
+
     const updatedLead = leads.find((l) => l.id === leadId);
     const targetRepName = isAdmin
       ? getRepName(updatedLead?.assigned_to)
@@ -420,15 +614,7 @@ export default function SalesWorkspacePage() {
             className="lg:hidden p-2 rounded-xl text-slate-200 hover:bg-slate-800 transition"
             aria-label="Toggle Menu"
           >
-            {mobileMenuOpen ? (
-              <svg xmlns="http://www.w3.org/2000/svg" className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M6 18L18 6M6 6l12 12" />
-              </svg>
-            ) : (
-              <svg xmlns="http://www.w3.org/2000/svg" className="w-6 h-6" fill="none" viewBox="0 0 24 24" stroke="currentColor" strokeWidth={2}>
-                <path strokeLinecap="round" strokeLinejoin="round" d="M4 6h16M4 12h16M4 18h16" />
-              </svg>
-            )}
+            {mobileMenuOpen ? '✕' : '☰'}
           </button>
         </div>
 
@@ -560,29 +746,16 @@ export default function SalesWorkspacePage() {
           {/* Header */}
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm">
             <div>
-              <h1 className="text-2xl font-bold text-slate-900 flex items-center gap-2">
-                <span>សួស្តី, {userName || 'Sales'}</span>
-                <span
-                  title="Verified Account"
-                  className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-sky-500 text-white shadow-sm flex-shrink-0"
-                >
-                  <svg
-                    xmlns="http://www.w3.org/2000/svg"
-                    viewBox="0 0 24 24"
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth={3.5}
-                    strokeLinecap="round"
-                    strokeLinejoin="round"
-                    className="w-3.5 h-3.5"
-                  >
-                    <path d="M20 6 9 17l-5-5" />
-                  </svg>
-                </span>
-              </h1>
+              <h1 className="text-2xl font-bold text-slate-900">សួស្តី, {userName || 'Sales'}</h1>
               <p className="text-xs text-slate-500 mt-0.5">
                 {isAdmin
-                  ? `មើលការងារក្រុម Sales ទាំងមូល (${selectedRepId === 'all' ? 'All Team' : selectedRepId === 'unassigned' ? 'Unassigned' : getRepName(selectedRepId)})`
+                  ? `មើលការងារក្រុម Sales ទាំងមូល (${
+                      selectedRepId === 'all'
+                        ? 'All Team'
+                        : selectedRepId === 'unassigned'
+                        ? 'Unassigned'
+                        : getRepName(selectedRepId)
+                    })`
                   : userEmail}
               </p>
             </div>
@@ -635,14 +808,14 @@ export default function SalesWorkspacePage() {
             </div>
           )}
 
-          {/* KPI Cards */}
-          <div className="grid grid-cols-2 md:grid-cols-5 gap-3">
+          {/* KPI Cards + Today Follow-up Stats */}
+          <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
             <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm">
               <p className="text-[11px] text-slate-500">Leads សរុប</p>
               <p className="text-2xl font-bold text-slate-900 mt-1">{kpi.total.toLocaleString()}</p>
             </div>
             <div className="bg-white p-4 rounded-2xl border border-amber-200/80 shadow-sm">
-              <p className="text-[11px] text-amber-700">Lead ថ្មី (មិនទាន់ទាក់ទង)</p>
+              <p className="text-[11px] text-amber-700">Lead ថ្មី</p>
               <p className="text-2xl font-bold text-amber-600 mt-1">{kpi.newCount.toLocaleString()}</p>
             </div>
             <div className="bg-white p-4 rounded-2xl border border-sky-200/80 shadow-sm">
@@ -653,9 +826,18 @@ export default function SalesWorkspacePage() {
               <p className="text-[11px] text-purple-700">ណាត់មើលបន្ទប់</p>
               <p className="text-2xl font-bold text-purple-600 mt-1">{kpi.viewing.toLocaleString()}</p>
             </div>
-            <div className="bg-white p-4 rounded-2xl border border-emerald-200/80 shadow-sm col-span-2 md:col-span-1">
+            <div className="bg-white p-4 rounded-2xl border border-emerald-200/80 shadow-sm">
               <p className="text-[11px] text-emerald-700">បិទការលក់បាន</p>
               <p className="text-2xl font-bold text-emerald-600 mt-1">{kpi.closed.toLocaleString()}</p>
+            </div>
+            <div className="bg-white p-4 rounded-2xl border border-[#b59472]/50 shadow-sm">
+              <p className="text-[11px] text-[#9c7954] font-semibold">Follow up ថ្ងៃនេះ</p>
+              <p className="text-xl font-bold text-slate-900 mt-1">
+                {todayFollowUpSummary.totalActions} ដង
+              </p>
+              <p className="text-[11px] text-emerald-700 font-medium">
+                ភ្ញៀវ {todayFollowUpSummary.uniqueLeads} នាក់
+              </p>
             </div>
           </div>
 
@@ -663,7 +845,6 @@ export default function SalesWorkspacePage() {
           {activeTab === 'overview' && (
             <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
               <div className="lg:col-span-2 space-y-5">
-                {/* Unworked / Follow-up Alerts */}
                 <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-4 sm:p-5">
                   <div className="flex items-center justify-between gap-2 mb-3.5">
                     <h2 className="font-bold text-slate-900 text-sm">
@@ -685,61 +866,52 @@ export default function SalesWorkspacePage() {
                       🎉 មិនមាន Lead ថ្មី ឬកំពុងទំនាក់ទំនងដែលត្រូវតាមដានទេ!
                     </p>
                   ) : (
-                    <div className="grid grid-cols-2 gap-2.5 sm:gap-3">
+                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
                       {followUpLeads.map((lead, idx) => {
                         const meta = statusMeta(lead.status);
+                        const alert = getFollowUpAlert(lead);
                         const tel = formatPhoneLink(lead.phone);
-                        const isNew = (lead.status || 'new').toLowerCase() === 'new';
                         return (
                           <div
                             key={`${lead.id}-${idx}`}
-                            className="p-3 rounded-xl border border-slate-200/90 bg-slate-50/40 flex flex-col justify-between gap-2.5 min-w-0"
+                            className="p-3.5 rounded-xl border border-slate-200/90 bg-slate-50/40 flex flex-col justify-between gap-2.5 min-w-0"
                           >
-                            <div className="min-w-0 space-y-1">
+                            <div className="min-w-0 space-y-1.5">
                               <div className="flex items-start justify-between gap-1.5">
-                                <p className="font-semibold text-xs sm:text-sm text-slate-900 truncate">
+                                <p className="font-semibold text-sm text-slate-900 truncate">
                                   {lead.name || 'No Name'}
                                 </p>
                                 <span
-                                  className={`px-1.5 py-0.5 text-[9px] font-semibold rounded-full border flex-shrink-0 ${meta.badge}`}
+                                  className={`px-2 py-0.5 text-[10px] font-semibold rounded-full border flex-shrink-0 ${meta.badge}`}
                                 >
-                                  {isNew ? '⚠️ ' : ''}
                                   {meta.label}
                                 </span>
                               </div>
+                              {alert && (
+                                <span
+                                  className={`inline-block px-2 py-0.5 text-[10px] font-semibold rounded-full border ${alert.badge}`}
+                                >
+                                  {alert.label}
+                                </span>
+                              )}
                               <p className="text-[11px] text-slate-500 truncate">
                                 {lead.project || 'L Tower'} {lead.phone ? `• ${lead.phone}` : ''}
                               </p>
-                              {isAdmin && (
-                                <p className="text-[10px] text-slate-500 truncate">
-                                  👤 {getRepName(lead.assigned_to)}
-                                </p>
-                              )}
                             </div>
 
-                            <div className="flex items-center gap-1">
+                            <div className="flex items-center gap-1.5">
                               {tel && (
-                                <>
-                                  <a
-                                    href={`tel:${tel}`}
-                                    className="flex-1 text-center px-1.5 py-1 text-[10px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg hover:bg-emerald-100 truncate"
-                                  >
-                                    📞 Call
-                                  </a>
-                                  <a
-                                    href={`https://t.me/${tel}`}
-                                    target="_blank"
-                                    rel="noreferrer"
-                                    className="flex-1 text-center px-1.5 py-1 text-[10px] font-semibold bg-sky-50 text-sky-700 border border-sky-200 rounded-lg hover:bg-sky-100 truncate"
-                                  >
-                                    TG
-                                  </a>
-                                </>
+                                <a
+                                  href={`tel:${tel}`}
+                                  className="flex-1 text-center px-2 py-1 text-[11px] font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg hover:bg-emerald-100"
+                                >
+                                  📞 Call
+                                </a>
                               )}
                               <button
                                 type="button"
                                 onClick={() => openEditModal(lead)}
-                                className="px-2 py-1 text-[10px] font-medium bg-white text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-100 flex-shrink-0"
+                                className="px-2.5 py-1 text-[11px] font-medium bg-white text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-100"
                               >
                                 កែ
                               </button>
@@ -750,67 +922,13 @@ export default function SalesWorkspacePage() {
                     </div>
                   )}
                 </div>
-
-                {/* Recent Leads */}
-                <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-5">
-                  <h2 className="font-bold text-slate-900 text-sm mb-3">
-                    👥 អតិថិជនថ្មីៗ (៥ នាក់ចុងក្រោយ)
-                  </h2>
-                  {scopedLeads.length === 0 ? (
-                    <p className="text-xs text-slate-400 py-6 text-center">មិនទាន់មានទិន្នន័យអតិថិជនទេ</p>
-                  ) : (
-                    <div className="overflow-x-auto">
-                      <table className="w-full text-xs text-left">
-                        <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
-                          <tr>
-                            <th className="px-3 py-2.5">ឈ្មោះ</th>
-                            <th className="px-3 py-2.5">គម្រោង</th>
-                            {isAdmin && <th className="px-3 py-2.5">Sales ទទួល</th>}
-                            <th className="px-3 py-2.5">ស្ថានភាព</th>
-                          </tr>
-                        </thead>
-                        <tbody className="divide-y divide-slate-100">
-                          {scopedLeads.slice(0, 5).map((l, idx) => (
-                            <tr key={`${l.id}-${idx}`} className="hover:bg-slate-50/70">
-                              <td className="px-3 py-2.5 font-semibold text-slate-900">
-                                {l.name}
-                                <p className="text-[10px] font-normal text-slate-400">{l.phone || '-'}</p>
-                              </td>
-                              <td className="px-3 py-2.5 text-slate-600">{l.project || '-'}</td>
-                              {isAdmin && (
-                                <td className="px-3 py-2.5 text-slate-600">
-                                  {getRepName(l.assigned_to)}
-                                </td>
-                              )}
-                              <td className="px-3 py-2.5">
-                                <span
-                                  className={`px-2 py-0.5 rounded-full border text-[10px] font-semibold ${
-                                    statusMeta(l.status).badge
-                                  }`}
-                                >
-                                  {statusMeta(l.status).label}
-                                </span>
-                              </td>
-                            </tr>
-                          ))}
-                        </tbody>
-                      </table>
-                    </div>
-                  )}
-                </div>
               </div>
 
-              {/* Right Column */}
               <div className="space-y-5">
                 <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-5">
                   <div className="flex items-center justify-between mb-3">
-                    <h2 className="font-bold text-slate-900 text-sm">
-                      🏢 បន្ទប់ទំនេរ (Quick Snapshot)
-                    </h2>
-                    <Link
-                      href="/units"
-                      className="text-xs font-medium text-[#9c7954] hover:underline"
-                    >
+                    <h2 className="font-bold text-slate-900 text-sm">🏢 បន្ទប់ទំនេរ (Quick Snapshot)</h2>
+                    <Link href="/units" className="text-xs font-medium text-[#9c7954] hover:underline">
                       មើលទាំងអស់ →
                     </Link>
                   </div>
@@ -829,57 +947,18 @@ export default function SalesWorkspacePage() {
                     ))}
                   </div>
                 </div>
-
-                <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-5">
-                  <div className="flex items-center justify-between mb-3">
-                    <h2 className="font-bold text-slate-900 text-sm">
-                      📅 ណាត់មើលបន្ទប់ ({appointmentLeads.length.toLocaleString()})
-                    </h2>
-                    <button
-                      type="button"
-                      onClick={() => setActiveTab('appointments')}
-                      className="text-xs font-medium text-purple-700 hover:underline"
-                    >
-                      មើលទាំងអស់ →
-                    </button>
-                  </div>
-                  {appointmentLeads.length === 0 ? (
-                    <p className="text-xs text-slate-400 py-4 text-center">
-                      មិនទាន់មានការណាត់ជួបទេ
-                    </p>
-                  ) : (
-                    <div className="space-y-2">
-                      {appointmentLeads.slice(0, 4).map((l, idx) => (
-                        <div
-                          key={`${l.id}-${idx}`}
-                          className="p-2.5 rounded-xl bg-purple-50/60 border border-purple-100"
-                        >
-                          <p className="text-xs font-bold text-purple-900">{l.name}</p>
-                          <p className="text-[11px] text-purple-700">
-                            {l.project || 'L Tower'} {l.phone ? `• ${l.phone}` : ''}
-                          </p>
-                          {isAdmin && (
-                            <p className="text-[10px] text-purple-600 mt-0.5 font-medium">
-                              👤 Sales: {getRepName(l.assigned_to)}
-                            </p>
-                          )}
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
               </div>
             </div>
           )}
 
-          {/* ================= TAB 2: ALL LEADS (WITH PAGINATION) ================= */}
+          {/* ================= TAB 2: ALL LEADS ================= */}
           {activeTab === 'leads' && (
             <div className="space-y-4">
               <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm space-y-3">
                 <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
                   <input
                     type="text"
-                    placeholder="ស្វែងរកឈ្មោះ លេខទូរស័ព្ទ គម្រោង ឬកំណត់ចំណាំ..."
+                    placeholder="ស្វែងរកឈ្មោះ លេខទូរស័ព្ទ ឬគម្រោង..."
                     value={searchQuery}
                     onChange={(e) => setSearchQuery(e.target.value)}
                     className="md:col-span-2 px-3.5 py-2.5 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#b59472]/40"
@@ -939,6 +1018,7 @@ export default function SalesWorkspacePage() {
                             <th className="px-5 py-3">ឈ្មោះ &amp; ទូរស័ព្ទ</th>
                             <th className="px-4 py-3">គម្រោង</th>
                             {isAdmin && <th className="px-4 py-3">ផ្ទេរ / Assign Sales</th>}
+                            <th className="px-4 py-3">Follow-up ភ្ញៀវ</th>
                             <th className="px-4 py-3">ស្ថានភាព</th>
                             <th className="px-5 py-3 text-right">សកម្មភាព</th>
                           </tr>
@@ -946,11 +1026,19 @@ export default function SalesWorkspacePage() {
                         <tbody className="divide-y divide-slate-100">
                           {paginatedLeads.map((lead, idx) => {
                             const tel = formatPhoneLink(lead.phone);
+                            const alert = getFollowUpAlert(lead);
                             return (
                               <tr key={`${lead.id}-${idx}`} className="hover:bg-slate-50/70">
                                 <td className="px-5 py-3.5 whitespace-nowrap">
                                   <p className="font-bold text-slate-900">{lead.name || 'No Name'}</p>
                                   <p className="text-xs text-slate-500">{lead.phone || '-'}</p>
+                                  {alert && (
+                                    <span
+                                      className={`mt-1 inline-block px-2 py-0.5 text-[10px] font-semibold rounded-full border ${alert.badge}`}
+                                    >
+                                      {alert.label}
+                                    </span>
+                                  )}
                                 </td>
                                 <td className="px-4 py-3.5 text-slate-700 whitespace-nowrap">
                                   {lead.project || '-'}
@@ -975,6 +1063,14 @@ export default function SalesWorkspacePage() {
                                     </select>
                                   </td>
                                 )}
+                                <td className="px-4 py-3.5 whitespace-nowrap">
+                                  <input
+                                    type="date"
+                                    value={lead.follow_up_date ? lead.follow_up_date.split('T')[0] : ''}
+                                    onChange={(e) => handleSetFollowUpDate(lead.id, e.target.value)}
+                                    className="text-xs border border-slate-200 rounded-lg px-2 py-1 bg-white"
+                                  />
+                                </td>
                                 <td className="px-4 py-3.5 whitespace-nowrap">
                                   <select
                                     value={(lead.status || 'new').toLowerCase()}
@@ -1081,16 +1177,7 @@ export default function SalesWorkspacePage() {
                             {l.project || 'L Tower'}
                           </span>
                         </div>
-
-                        {isAdmin && (
-                          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white border border-purple-200/80 text-[11px] font-semibold text-purple-800">
-                            <span>👤 Sales ទទួល៖</span>
-                            <span>{getRepName(l.assigned_to)}</span>
-                          </div>
-                        )}
-
                         {l.notes && <p className="text-xs text-slate-600">{l.notes}</p>}
-
                         <div className="flex items-center gap-2 pt-2">
                           {tel && (
                             <a
@@ -1177,11 +1264,18 @@ export default function SalesWorkspacePage() {
                   </select>
                 </div>
               </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-600 mb-1">ថ្ងៃ Follow-up ភ្ញៀវ</label>
+                <input
+                  type="date"
+                  value={formFollowUpDate}
+                  onChange={(e) => setFormFollowUpDate(e.target.value)}
+                  className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl"
+                />
+              </div>
               {isAdmin && (
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">
-                    បែងចែកឱ្យ Sales
-                  </label>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">បែងចែកឱ្យ Sales</label>
                   <select
                     value={formAssignee}
                     onChange={(e) => setFormAssignee(e.target.value)}
