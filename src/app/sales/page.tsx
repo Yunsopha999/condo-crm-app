@@ -305,14 +305,15 @@ export default function SalesWorkspacePage() {
     return deduplicateLeadsById(base);
   }, [leads, isAdmin, selectedRepId]);
 
-  // ស្ថិតិ Follow-up ថ្ងៃនេះ (ចំនួនដង និងចំនួនភ្ញៀវ)
+  // ស្ថិតិ Follow-up ថ្ងៃនេះ (បែងចែកដាច់ដោយឡែកតាម Sales ម្នាក់ៗ)
   const todayFollowUpSummary = useMemo(() => {
-    const scopedLogs =
-      !isAdmin || selectedRepId === 'all'
+    const scopedLogs = isAdmin
+      ? selectedRepId === 'all'
         ? todayLogs
         : selectedRepId === 'unassigned'
         ? []
-        : todayLogs.filter((row) => row.sales_id === selectedRepId);
+        : todayLogs.filter((row) => row.sales_id === selectedRepId)
+      : todayLogs.filter((row) => row.sales_id === userId);
 
     const uniqueLeadIds = new Set<string>();
     scopedLogs.forEach((row) => {
@@ -323,7 +324,7 @@ export default function SalesWorkspacePage() {
       totalActions: scopedLogs.length,
       uniqueLeads: uniqueLeadIds.size,
     };
-  }, [todayLogs, isAdmin, selectedRepId]);
+  }, [todayLogs, isAdmin, selectedRepId, userId]);
 
   const kpi = useMemo(() => {
     const total = scopedLeads.length;
