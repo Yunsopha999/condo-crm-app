@@ -327,13 +327,25 @@ export default function AdminDashboardPage() {
     return rep?.full_name || rep?.email?.split('@')[0] || 'Sales';
   };
 
-  const sendTelegram = (message: string, salesName?: string | null) => {
-    const threadId = getSalesThreadId(salesName);
-    fetch('/api/telegram/notify', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ message, threadId }),
-    }).catch(() => {});
+  // កែសម្រួល៖ ប្រើ async/await និងបង្ហាញ Error ប្រសិនបើ Telegram Bot ផ្ញើមិនចេញ
+  const sendTelegram = async (message: string, salesName?: string | null) => {
+    try {
+      const threadId = getSalesThreadId(salesName);
+      const res = await fetch('/api/telegram/notify', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ message, threadId }),
+      });
+
+      if (!res.ok) {
+        const errText = await res.text().catch(() => '');
+        console.error('Telegram API Error:', res.status, errText);
+        setErrorMsg(`Telegram Bot មិនអាចផ្ញើសារបានទេ (Status ${res.status}): ${errText}`);
+      }
+    } catch (err: any) {
+      console.error('Telegram Fetch Error:', err);
+      setErrorMsg(`Telegram Fetch Error: ${err?.message || 'Unknown error'}`);
+    }
   };
 
   // កត់ត្រាប្រវត្តិ Follow-up ចូល Supabase + ទាញស្ថិតិ uniqueLeads & totalActions ពិតភ្លាមៗ
@@ -713,7 +725,7 @@ export default function AdminDashboardPage() {
 
         await logFollowUpActivity(editingLead.id, targetSalesId, 'edit_lead', noteLogText);
 
-        sendTelegram(
+        await sendTelegram(
           `✏️ <b>Admin បានកែប្រែព័ត៌មានភ្ញៀវ</b>\n👤 ភ្ញៀវ: ${payload.name}\n📞 លេខ: ${payload.phone || 'N/A'}\n🏢 គម្រោង: ${payload.project || 'N/A'}\n📌 ស្ថានភាព: <b>${statusMeta(payload.status).label}</b>${
             formFollowUpDate ? `\n🗓 ថ្ងៃ Follow-up: <b>${formFollowUpDate}</b>` : ''
           }\n🧑‍💼 Sales: <b>${repName}</b>${notesText}`,
@@ -745,7 +757,7 @@ export default function AdminDashboardPage() {
           );
         }
 
-        sendTelegram(
+        await sendTelegram(
           `🆕 <b>Admin បានបន្ថែមអតិថិជនថ្មី</b>\n👤 ភ្ញៀវ: ${payload.name}\n📞 លេខ: ${payload.phone || 'N/A'}\n🏢 គម្រោង: ${payload.project || 'N/A'}\n📌 ស្ថានភាព: <b>${statusMeta(payload.status).label}</b>\n🧑‍💼 Sales: <b>${repName}</b>${notesText}`,
           repName
         );
@@ -788,7 +800,7 @@ export default function AdminDashboardPage() {
     );
 
     const repName = getRepName(updatedLead?.assigned_to);
-    sendTelegram(
+    await sendTelegram(
       `📅 <b>Admin កំណត់ថ្ងៃ Follow-up</b>\n👤 ភ្ញៀវ: ${updatedLead?.name || 'N/A'}\n📞 លេខ: ${updatedLead?.phone || 'N/A'}\n🏢 គម្រោង: ${updatedLead?.project || 'L Tower'}\n🗓 ថ្ងៃ Follow-up: <b>${dateValue || 'បានលុប'}</b>\n🧑‍💼 Sales: <b>${repName}</b>`,
       repName
     );
@@ -814,7 +826,7 @@ export default function AdminDashboardPage() {
 
     const lead = leads.find((l) => l.id === leadId);
     const repName = getRepName(val);
-    sendTelegram(
+    await sendTelegram(
       `📢 <b>Admin បានផ្ទេរ/បែងចែក Lead!</b>\n👤 ភ្ញៀវ: ${lead?.name || 'N/A'}\n📞 លេខ: ${lead?.phone || 'N/A'}\n🧑‍💼 Sales: <b>${repName}</b>`,
       repName
     );
@@ -848,7 +860,7 @@ export default function AdminDashboardPage() {
       );
 
       const repName = getRepName(targetAssignee);
-      sendTelegram(
+      await sendTelegram(
         `📢 <b>Admin បានផ្ទេរ Leads ជាក្រុម (Bulk Assign)</b>\n🔢 ចំនួន: <b>${selectedIds.length} នាក់</b>\n🧑‍💼 Sales: <b>${repName}</b>`,
         repName
       );
@@ -933,7 +945,7 @@ export default function AdminDashboardPage() {
         }
       }
 
-      sendTelegram(
+      await sendTelegram(
         `⚡ <b>Admin បាន Auto-Assign Leads</b>\n🔢 ចំនួន: <b>${unassignedLeads.length} នាក់</b>\n👥 បែងចែកស្មើភាពទៅ Sales: <b>${salesTeam.length} នាក់</b>`
       );
 
@@ -1034,7 +1046,7 @@ export default function AdminDashboardPage() {
         }
       }
 
-      sendTelegram(
+      await sendTelegram(
         `📥 <b>Admin បាន Import CSV Leads ថ្មី</b>\n🔢 សរុប: <b>${rowsToInsert.length} នាក់</b>${
           autoAssignedCount > 0 ? `\n🧑‍💼 Auto-Assign តាម Email: <b>${autoAssignedCount} នាក់</b>` : ''
         }`
