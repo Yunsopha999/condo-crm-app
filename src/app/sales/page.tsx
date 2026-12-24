@@ -448,18 +448,41 @@ export default function SalesWorkspacePage() {
           formFollowUpDate ? `កែប្រែ និងណាត់ Follow-up ថ្ងៃ ${formFollowUpDate}` : 'កែប្រែព័ត៌មានភ្ញៀវ'
         );
 
+        // ១. រាប់ចំនួនដងសរុបដែលភ្ញៀវនេះត្រូវបាន Follow-up
+        const { count: leadTotalCount } = await supabase
+          .from('follow_up_logs')
+          .select('id', { count: 'exact', head: true })
+          .eq('lead_id', editingLead.id);
+
+        // ២. រាប់សរុបថ្ងៃនេះរបស់ Sales ម្នាក់នេះ
+        const startOfToday = new Date();
+        startOfToday.setHours(0, 0, 0, 0);
+        const { data: myTodayLogs } = await supabase
+          .from('follow_up_logs')
+          .select('lead_id')
+          .eq('sales_id', userId)
+          .gte('created_at', startOfToday.toISOString());
+
+        const todayActions = myTodayLogs?.length || 1;
+        const todayUniqueLeads =
+          new Set((myTodayLogs || []).map((r) => r.lead_id).filter(Boolean)).size || 1;
+
         const targetRepName = isAdmin
           ? getRepName(payload.assigned_to)
           : userName || userEmail || 'Sales';
         const assigneeText = isAdmin
           ? `\n🧑‍💼 Sales: <b>${getRepName(payload.assigned_to)}</b>`
           : `\n🧑‍💼 កែប្រែដោយ: <b>${userName || userEmail || 'Sales'}</b>`;
+        const followUpLine = formFollowUpDate
+          ? `\n🗓 ថ្ងៃ Follow-up: <b>${formFollowUpDate}</b>`
+          : '';
         const notesText = payload.notes ? `\n📝 ចំណាំ: ${payload.notes}` : '';
+
         fetch('/api/telegram/notify', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            message: `✏️ <b>បានកែប្រែព័ត៌មានភ្ញៀវ</b>\n👤 ភ្ញៀវ: ${payload.name}\n📞 លេខ: ${payload.phone || 'N/A'}\n🏢 គម្រោង: ${payload.project || 'N/A'}\n📌 ស្ថានភាព: <b>${statusMeta(payload.status).label}</b>${assigneeText}${notesText}`,
+            message: `📅 <b>Follow-up ភ្ញៀវ (កែប្រែព័ត៌មាន)</b>\n👤 ភ្ញៀវ: ${payload.name}\n📞 លេខ: ${payload.phone || 'N/A'}\n🏢 គម្រោង: ${payload.project || 'N/A'}\n📌 ស្ថានភាព: <b>${statusMeta(payload.status).label}</b>${followUpLine}\n🔁 ភ្ញៀវនេះ Follow-up បាន: <b>${leadTotalCount ?? 1} ដង</b>\n📊 សរុបថ្ងៃនេះ: <b>${todayUniqueLeads} នាក់ (${todayActions} ដង)</b>${assigneeText}${notesText}`,
             threadId: getSalesThreadId(targetRepName),
           }),
         }).catch(() => {});
