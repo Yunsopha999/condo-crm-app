@@ -34,6 +34,8 @@ interface UnitLite {
 interface FollowUpLogRow {
   lead_id: string | null;
   sales_id: string | null;
+  action_type?: string | null;
+  note?: string | null;
   created_at: string;
 }
 
@@ -62,18 +64,73 @@ const statusMeta = (status?: string | null) => {
   return STATUS_OPTIONS.find((o) => o.value === s) || STATUS_OPTIONS[0];
 };
 
+const formatActionLabel = (actionType?: string | null) => {
+  switch (actionType) {
+    case 'create_lead':
+      return '🆕 បន្ថែមថ្មី';
+    case 'edit_lead':
+      return '✏️ កែប្រែព័ត៌មាន';
+    case 'next_follow_up':
+      return '📅 ណាត់ Follow-up';
+    case 'status_change':
+      return '🔄 ប្តូរស្ថានភាព';
+    case 'restored_follow_up':
+      return '📌 ទិន្នន័យ Follow-up';
+    default:
+      return '📝 Follow-up';
+  }
+};
+
+const formatDateOnly = (iso?: string) => {
+  if (!iso) return '-';
+  try {
+    return new Date(iso).toLocaleDateString('km-KH', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    });
+  } catch {
+    return new Date(iso).toLocaleDateString();
+  }
+};
+
+const formatLogDateTime = (iso?: string) => {
+  if (!iso) return '-';
+  try {
+    return new Date(iso).toLocaleString('km-KH', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return new Date(iso).toLocaleString();
+  }
+};
+
 const getFollowUpAlert = (lead: Lead) => {
   const status = (lead.status || 'new').toLowerCase();
   if (status === 'closed' || status === 'lost') return null;
 
   const now = new Date();
+  const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+    now.getDate()
+  ).padStart(2, '0')}`;
+
   if (lead.follow_up_date) {
+    const raw = lead.follow_up_date.split('T')[0];
     const target = new Date(lead.follow_up_date);
-    const diffHours = (target.getTime() - now.getTime()) / (1000 * 60 * 60);
-    if (diffHours < 0) {
+    const targetKey = /^\d{4}-\d{2}-\d{2}$/.test(raw)
+      ? raw
+      : `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, '0')}-${String(
+          target.getDate()
+        ).padStart(2, '0')}`;
+
+    if (targetKey < todayKey) {
       return { label: '⚠️ ហួសថ្ងៃ Follow-up', badge: 'bg-red-50 text-red-700 border-red-200' };
     }
-    if (diffHours <= 24) {
+    if (targetKey === todayKey) {
       return { label: '🔔 ត្រូវ Follow-up ថ្ងៃនេះ', badge: 'bg-amber-50 text-amber-800 border-amber-300' };
     }
   }
@@ -131,7 +188,12 @@ async function fetchLeadsFast(): Promise<Lead[]> {
 
 export default function SalesWorkspacePage() {
   // Navigation Tab inside /sales
-  const [activeTab, setActiveTab] = useState<'overview' | 'leads' | 'appointments'>('overview');
+  const [activeTab, setActiveTab] = useState<'overview' | 'leads' | 'appointments' | 'followups'>('overview');
+  const [followUpDateFilter, setFollowUpDateFilter] = useState<'today' | 'date' | 'all'>('today');
+  const [followUpSelectedDate, setFollowUpSelectedDate] = useState('');
+  const [followUpSearch, setFollowUpSearch] = useState('');
+  const [dateBounds, setDateBounds] = useState<{ startOfToday: number; sevenDaysAgo: number } | null>(null);
+
   // Mobile Hamburger Menu State (សម្រាប់តែទូរស័ព្ទ)
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
 
@@ -146,6 +208,7 @@ export default function SalesWorkspacePage() {
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [units, setUnits] = useState<UnitLite[]>([]);
   const [todayLogs, setTodayLogs] = useState<FollowUpLogRow[]>([]);
+  const [allFollowUpLogs, setAllFollowUpLogs] = useState<FollowUpLogRow[]>([]);
   const [loading, setLoading] = useState(true);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
@@ -157,6 +220,7 @@ export default function SalesWorkspacePage() {
   const [searchQuery, setSearchQuery] = useState('');
   const [statusFilter, setStatusFilter] = useState('all');
   const [projectFilter, setProjectFilter] = useState('all');
+  const [leadDateFilter, setLeadDateFilter] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
 
   // Add / Edit Lead Modal
@@ -168,8 +232,12 @@ export default function SalesWorkspacePage() {
   const [formStatus, setFormStatus] = useState('new');
   const [formAssignee, setFormAssignee] = useState('');
   const [formFollowUpDate, setFormFollowUpDate] = useState('');
+  const [formCreatedDatePreview, setFormCreatedDatePreview] = useState('');
   const [formNotes, setFormNotes] = useState('');
   const [saving, setSaving] = useState(false);
+
+  // Follow-up History Modal
+  const [historyLead, setHistoryLead] = useState<Lead | null>(null);
 
   const isAdmin = userRole === 'admin';
 
@@ -186,6 +254,7 @@ export default function SalesWorkspacePage() {
     note?: string
   ) => {
     if (!salesId) return;
+    const nowIso = new Date().toISOString();
     const { error } = await supabase.from('follow_up_logs').insert({
       lead_id: leadId,
       sales_id: salesId,
@@ -196,10 +265,15 @@ export default function SalesWorkspacePage() {
       console.error('Error logging follow-up:', error?.message || error);
       return;
     }
-    setTodayLogs((prev) => [
-      ...prev,
-      { lead_id: leadId, sales_id: salesId, created_at: new Date().toISOString() },
-    ]);
+    const newLog: FollowUpLogRow = {
+      lead_id: leadId,
+      sales_id: salesId,
+      action_type: actionType,
+      note: note || null,
+      created_at: nowIso,
+    };
+    setTodayLogs((prev) => [...prev, newLog]);
+    setAllFollowUpLogs((prev) => [newLog, ...prev]);
   };
 
   const loadTodayLogs = async () => {
@@ -207,10 +281,22 @@ export default function SalesWorkspacePage() {
     startOfToday.setHours(0, 0, 0, 0);
     const { data, error } = await supabase
       .from('follow_up_logs')
-      .select('lead_id, sales_id, created_at')
-      .gte('created_at', startOfToday.toISOString());
+      .select('lead_id, sales_id, action_type, note, created_at')
+      .gte('created_at', startOfToday.toISOString())
+      .order('created_at', { ascending: false });
     if (!error && data) {
       setTodayLogs(data);
+    }
+  };
+
+  const loadAllFollowUpLogs = async () => {
+    const { data, error } = await supabase
+      .from('follow_up_logs')
+      .select('lead_id, sales_id, action_type, note, created_at')
+      .order('created_at', { ascending: false })
+      .limit(5000);
+    if (!error && data) {
+      setAllFollowUpLogs(data);
     }
   };
 
@@ -258,6 +344,7 @@ export default function SalesWorkspacePage() {
           : Promise.resolve({ data: [] as Profile[] }),
         supabase.from('units').select('id, project, status'),
         loadTodayLogs(),
+        loadAllFollowUpLogs(),
       ]);
 
       setLeads(deduplicateLeadsById(leadsData || []));
@@ -277,12 +364,19 @@ export default function SalesWorkspacePage() {
   };
 
   useEffect(() => {
+    const now = new Date();
+    const startOfToday = new Date(now);
+    startOfToday.setHours(0, 0, 0, 0);
+    setDateBounds({
+      startOfToday: startOfToday.getTime(),
+      sevenDaysAgo: now.getTime() - 7 * 24 * 60 * 60 * 1000,
+    });
     loadData();
   }, []);
 
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, statusFilter, projectFilter, selectedRepId]);
+  }, [searchQuery, statusFilter, projectFilter, selectedRepId, leadDateFilter]);
 
   const salesTeam = useMemo(() => {
     const onlySales = profiles.filter((p) => (p.role || 'sales').toLowerCase() === 'sales');
@@ -326,6 +420,18 @@ export default function SalesWorkspacePage() {
     };
   }, [todayLogs, isAdmin, selectedRepId, userId]);
 
+  // រាប់ចំនួនដង និងប្រវត្តិ Follow-up តាម Lead ម្នាក់ៗ
+  const followUpHistoryByLead = useMemo(() => {
+    const map = new Map<string, FollowUpLogRow[]>();
+    allFollowUpLogs.forEach((row) => {
+      if (!row.lead_id) return;
+      const list = map.get(row.lead_id) || [];
+      list.push(row);
+      map.set(row.lead_id, list);
+    });
+    return map;
+  }, [allFollowUpLogs]);
+
   const kpi = useMemo(() => {
     const total = scopedLeads.length;
     const newCount = scopedLeads.filter((l) => (l.status || 'new').toLowerCase() === 'new').length;
@@ -357,20 +463,114 @@ export default function SalesWorkspacePage() {
     );
   }, [scopedLeads]);
 
-  const filteredLeads = useMemo(() => {
+  // ទិន្នន័យសម្រាប់តារាង Follow-up (ភ្ជាប់ជាមួយព័ត៌មានភ្ញៀវ)
+  const leadMap = useMemo(() => {
+    const map = new Map<string, Lead>();
+    leads.forEach((l) => map.set(l.id, l));
+    return map;
+  }, [leads]);
+
+  const filteredFollowUpRows = useMemo(() => {
+    const q = followUpSearch.toLowerCase().trim();
+
+    return allFollowUpLogs.filter((log) => {
+      if (!log.lead_id) return false;
+
+      // Filter តាម Sales
+      if (isAdmin) {
+        if (selectedRepId === 'unassigned') return false;
+        if (selectedRepId !== 'all' && log.sales_id !== selectedRepId) return false;
+      } else if (log.sales_id !== userId) {
+        return false;
+      }
+
+      // Filter តាមកាលបរិច្ឆេទ (គណនាតែពេល Client ready)
+      if (followUpDateFilter === 'today' && dateBounds) {
+        const logTime = new Date(log.created_at).getTime();
+        if (logTime < dateBounds.startOfToday) return false;
+      } else if (followUpDateFilter === 'date' && followUpSelectedDate) {
+        const d = new Date(log.created_at);
+        const yyyy = d.getFullYear();
+        const mm = String(d.getMonth() + 1).padStart(2, '0');
+        const dd = String(d.getDate()).padStart(2, '0');
+        const logDateStr = `${yyyy}-${mm}-${dd}`;
+        if (logDateStr !== followUpSelectedDate) return false;
+      }
+
+      // Search តាមឈ្មោះភ្ញៀវ លេខទូរស័ព្ទ ឬ Note
+      if (q) {
+        const lead = leadMap.get(log.lead_id);
+        const matchName = (lead?.name || '').toLowerCase().includes(q);
+        const matchPhone = (lead?.phone || '').toLowerCase().includes(q);
+        const matchNote = (log.note || '').toLowerCase().includes(q);
+        if (!matchName && !matchPhone && !matchNote) return false;
+      }
+      return true;
+    });
+  }, [allFollowUpLogs, isAdmin, selectedRepId, userId, followUpDateFilter, followUpSelectedDate, followUpSearch, leadMap, dateBounds]);
+
+  // ចម្រាញ់ Leads តាមថ្ងៃ Follow-up និងគម្រោងសិន (ដើម្បីយកទៅរាប់លេខលើប៊ូតុង Status)
+  const dateAndSearchLeads = useMemo(() => {
+    const q = searchQuery.toLowerCase().trim();
     return scopedLeads.filter((l) => {
-      const q = searchQuery.toLowerCase().trim();
       const matchSearch =
         !q ||
         (l.name || '').toLowerCase().includes(q) ||
         (l.phone || '').toLowerCase().includes(q) ||
         (l.project || '').toLowerCase().includes(q);
-      const matchStatus =
-        statusFilter === 'all' || (l.status || 'new').toLowerCase() === statusFilter;
       const matchProject = projectFilter === 'all' || l.project === projectFilter;
-      return matchSearch && matchStatus && matchProject;
+
+      // Filter តាមថ្ងៃ Follow-up
+      let matchDate = true;
+      if (leadDateFilter) {
+        if (!l.follow_up_date) {
+          matchDate = false;
+        } else {
+          const d = new Date(l.follow_up_date);
+          const yyyy = d.getFullYear();
+          const mm = String(d.getMonth() + 1).padStart(2, '0');
+          const dd = String(d.getDate()).padStart(2, '0');
+          matchDate = `${yyyy}-${mm}-${dd}` === leadDateFilter;
+        }
+      }
+
+      return matchSearch && matchProject && matchDate;
     });
-  }, [scopedLeads, searchQuery, statusFilter, projectFilter]);
+  }, [scopedLeads, searchQuery, projectFilter, leadDateFilter]);
+
+  // រាប់ចំនួនលេខ Status និងភ្ញៀវមិនទាន់ Follow-up
+  const leadTabCounts = useMemo(() => {
+    const isNotFollowedUp = (l: Lead) => {
+      const st = (l.status || 'new').toLowerCase();
+      if (st === 'closed' || st === 'lost') return false;
+      const logs = followUpHistoryByLead.get(l.id) || [];
+      return logs.length === 0 && !l.follow_up_date;
+    };
+
+    return {
+      all: dateAndSearchLeads.length,
+      notFollowedUp: dateAndSearchLeads.filter(isNotFollowedUp).length,
+      new: dateAndSearchLeads.filter((l) => (l.status || 'new').toLowerCase() === 'new').length,
+      contacting: dateAndSearchLeads.filter((l) => (l.status || '').toLowerCase() === 'contacting').length,
+      viewing: dateAndSearchLeads.filter((l) => (l.status || '').toLowerCase() === 'viewing').length,
+      closed: dateAndSearchLeads.filter((l) => (l.status || '').toLowerCase() === 'closed').length,
+    };
+  }, [dateAndSearchLeads, followUpHistoryByLead]);
+
+  const filteredLeads = useMemo(() => {
+    if (statusFilter === 'all') return dateAndSearchLeads;
+    if (statusFilter === 'not_followed_up') {
+      return dateAndSearchLeads.filter((l) => {
+        const st = (l.status || 'new').toLowerCase();
+        if (st === 'closed' || st === 'lost') return false;
+        const logs = followUpHistoryByLead.get(l.id) || [];
+        return logs.length === 0 && !l.follow_up_date;
+      });
+    }
+    return dateAndSearchLeads.filter(
+      (l) => (l.status || 'new').toLowerCase() === statusFilter
+    );
+  }, [dateAndSearchLeads, statusFilter, followUpHistoryByLead]);
 
   const totalPages = Math.max(1, Math.ceil(filteredLeads.length / TABLE_PAGE_SIZE));
   const paginatedLeads = useMemo(() => {
@@ -390,6 +590,7 @@ export default function SalesWorkspacePage() {
         : userId
     );
     setFormFollowUpDate('');
+    setFormCreatedDatePreview(new Date().toISOString());
     setFormNotes('');
     setShowModal(true);
   };
@@ -402,6 +603,7 @@ export default function SalesWorkspacePage() {
     setFormStatus((lead.status || 'new').toLowerCase());
     setFormAssignee(lead.assigned_to || '');
     setFormFollowUpDate(lead.follow_up_date ? lead.follow_up_date.split('T')[0] : '');
+    setFormCreatedDatePreview('');
     setFormNotes(lead.notes || '');
     setShowModal(true);
 
@@ -416,18 +618,37 @@ export default function SalesWorkspacePage() {
     }
   };
 
+  // មុខងារលុបភ្ញៀវ (សម្រាប់តែ Admin ប៉ុណ្ណោះ)
+  const handleDeleteLead = async (lead: Lead) => {
+    if (!isAdmin) return;
+    if (!confirm(`តើបងពិតជាចង់លុបភ្ញៀវ "${lead.name || lead.phone || 'នេះ'}" ចេញពីប្រព័ន្ធមែនទេ?`)) {
+      return;
+    }
+    const { error } = await supabase.from('leads').delete().eq('id', lead.id);
+    if (error) {
+      alert(`មិនអាចលុបបានទេ: ${error.message}`);
+      return;
+    }
+    setLeads((prev) => prev.filter((l) => l.id !== lead.id));
+    setTodayLogs((prev) => prev.filter((log) => log.lead_id !== lead.id));
+    setAllFollowUpLogs((prev) => prev.filter((log) => log.lead_id !== lead.id));
+    flashNotice(`✅ បានលុបភ្ញៀវ "${lead.name || 'នេះ'}" រួចរាល់!`);
+  };
+
   const handleSaveLead = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formName.trim()) return;
     setSaving(true);
     try {
       const nowIso = new Date().toISOString();
+      const isoFollowUp =
+        editingLead && formFollowUpDate ? `${formFollowUpDate}T12:00:00.000Z` : null;
       const payload: any = {
         name: formName.trim(),
         phone: formPhone.trim() || null,
         project: formProject,
         status: formStatus,
-        follow_up_date: formFollowUpDate ? new Date(formFollowUpDate).toISOString() : null,
+        follow_up_date: isoFollowUp,
         notes: formNotes.trim() || null,
         updated_at: nowIso,
       };
@@ -447,12 +668,14 @@ export default function SalesWorkspacePage() {
           ? (payload.assigned_to || userId)
           : userId;
 
-        await logFollowUpActivity(
-          editingLead.id,
-          targetSalesId,
-          'edit_lead',
-          formFollowUpDate ? `កែប្រែ និងណាត់ Follow-up ថ្ងៃ ${formFollowUpDate}` : 'កែប្រែព័ត៌មានភ្ញៀវ'
-        );
+        const noteLogText = [
+          formFollowUpDate ? `ណាត់ Follow-up ថ្ងៃ ${formFollowUpDate}` : '',
+          payload.notes ? `ចំណាំ: ${payload.notes}` : 'កែប្រែព័ត៌មានភ្ញៀវ',
+        ]
+          .filter(Boolean)
+          .join(' • ');
+
+        await logFollowUpActivity(editingLead.id, targetSalesId, 'edit_lead', noteLogText);
 
         // ១. រាប់ចំនួនដងសរុបដែលភ្ញៀវនេះត្រូវបាន Follow-up
         const { count: leadTotalCount } = await supabase
@@ -500,6 +723,8 @@ export default function SalesWorkspacePage() {
           .from('leads')
           .insert({
             ...payload,
+            follow_up_date: null,
+            created_at: nowIso,
             assigned_to: assignedTo,
           })
           .select('id')
@@ -512,7 +737,12 @@ export default function SalesWorkspacePage() {
 
         if (inserted?.id) {
           const targetSalesId = isAdmin ? (assignedTo || userId) : userId;
-          await logFollowUpActivity(inserted.id, targetSalesId, 'create_lead', 'បន្ថែមអតិថិជនថ្មី');
+          await logFollowUpActivity(
+            inserted.id,
+            targetSalesId,
+            'create_lead',
+            payload.notes ? `បន្ថែមថ្មី • ចំណាំ: ${payload.notes}` : 'បន្ថែមអតិថិជនថ្មី'
+          );
         }
 
         const targetRepName = isAdmin ? getRepName(assignedTo) : userName || userEmail || 'Sales';
@@ -539,7 +769,7 @@ export default function SalesWorkspacePage() {
   };
 
   const handleSetFollowUpDate = async (leadId: string, dateValue: string) => {
-    const isoDate = dateValue ? new Date(dateValue).toISOString() : null;
+    const isoDate = dateValue ? `${dateValue}T12:00:00.000Z` : null;
     const nowIso = new Date().toISOString();
     const { error } = await supabase
       .from('leads')
@@ -623,7 +853,12 @@ export default function SalesWorkspacePage() {
     );
     const updatedLead = leads.find((l) => l.id === leadId);
     const targetSalesId = isAdmin ? (updatedLead?.assigned_to || userId) : userId;
-    await logFollowUpActivity(leadId, targetSalesId, 'status_change', `ប្តូរស្ថានភាពជា ${newStatus}`);
+    await logFollowUpActivity(
+      leadId,
+      targetSalesId,
+      'status_change',
+      `ប្តូរស្ថានភាពជា ${statusMeta(newStatus).label}`
+    );
     flashNotice('✅ បានផ្លាស់ប្តូរស្ថានភាពរួចរាល់!');
 
     const targetRepName = isAdmin
@@ -662,6 +897,22 @@ export default function SalesWorkspacePage() {
     }).catch(() => {});
     flashNotice('✅ បានផ្ទេរ Lead ទៅ Sales ថ្មីរួចរាល់!');
   };
+
+  const allLeadLogs = historyLead ? followUpHistoryByLead.get(historyLead.id) || [] : [];
+  // ចម្រាញ់យកតែ Story / Note ពិតប្រាកដដែល Sales បានកត់ត្រា
+  const activeNoteStories = allLeadLogs.filter((log) => {
+    const n = (log.note || '').trim();
+    if (!n) return false;
+    // លាក់សារស្វ័យប្រវត្តិទូទៅ បង្ហាញតែ Note ពិតប្រាកដ
+    if (
+      n === 'កែប្រែព័ត៌មានភ្ញៀវ' ||
+      n === 'បន្ថែមអតិថិជនថ្មី' ||
+      n === 'លុបថ្ងៃ Follow-up'
+    ) {
+      return false;
+    }
+    return true;
+  });
 
   return (
     <div className="min-h-screen bg-[#f4f6f9] flex flex-col lg:flex-row text-slate-800">
@@ -750,6 +1001,27 @@ export default function SalesWorkspacePage() {
               </span>
               <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-slate-800 text-purple-300">
                 {kpi.viewing.toLocaleString()}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => {
+                setActiveTab('followups');
+                setMobileMenuOpen(false);
+              }}
+              className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm transition ${
+                activeTab === 'followups'
+                  ? 'bg-[#b59472]/20 text-[#f1dcc3] font-medium border border-[#b59472]/30'
+                  : 'hover:bg-slate-800/80 text-slate-300'
+              }`}
+            >
+              <span className="flex items-center gap-3">
+                <span>📋</span>
+                <span>តារាង Follow-up</span>
+              </span>
+              <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-slate-800 text-emerald-300">
+                {todayFollowUpSummary.totalActions}
               </span>
             </button>
 
@@ -943,6 +1215,7 @@ export default function SalesWorkspacePage() {
                         const meta = statusMeta(lead.status);
                         const alert = getFollowUpAlert(lead);
                         const tel = formatPhoneLink(lead.phone);
+                        const leadLogs = followUpHistoryByLead.get(lead.id) || [];
                         return (
                           <div
                             key={`${lead.id}-${idx}`}
@@ -959,13 +1232,22 @@ export default function SalesWorkspacePage() {
                                   {meta.label}
                                 </span>
                               </div>
-                              {alert && (
-                                <span
-                                  className={`inline-block px-2 py-0.5 text-[10px] font-semibold rounded-full border ${alert.badge}`}
+                              <div className="flex flex-wrap items-center gap-1.5">
+                                {alert && (
+                                  <span
+                                    className={`inline-block px-2 py-0.5 text-[10px] font-semibold rounded-full border ${alert.badge}`}
+                                  >
+                                    {alert.label}
+                                  </span>
+                                )}
+                                <button
+                                  type="button"
+                                  onClick={() => setHistoryLead(lead)}
+                                  className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold rounded-full border border-[#b59472]/50 bg-[#b59472]/10 text-[#8a6a47] hover:bg-[#b59472]/20 transition"
                                 >
-                                  {alert.label}
-                                </span>
-                              )}
+                                  🔁 {leadLogs.length} ដង
+                                </button>
+                              </div>
                               <p className="text-[11px] text-slate-500 truncate">
                                 {lead.project || 'L Tower'} {lead.phone ? `• ${lead.phone}` : ''}
                               </p>
@@ -980,6 +1262,13 @@ export default function SalesWorkspacePage() {
                                   📞 Call
                                 </a>
                               )}
+                              <button
+                                type="button"
+                                onClick={() => setHistoryLead(lead)}
+                                className="px-2.5 py-1 text-[11px] font-medium bg-amber-50 text-amber-800 border border-amber-200 rounded-lg hover:bg-amber-100"
+                              >
+                                Note
+                              </button>
                               <button
                                 type="button"
                                 onClick={() => openEditModal(lead)}
@@ -1027,7 +1316,7 @@ export default function SalesWorkspacePage() {
           {activeTab === 'leads' && (
             <div className="space-y-4">
               <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm space-y-3">
-                <div className="grid grid-cols-1 md:grid-cols-3 gap-3">
+                <div className="grid grid-cols-1 md:grid-cols-4 gap-3">
                   <input
                     type="text"
                     placeholder="ស្វែងរកឈ្មោះ លេខទូរស័ព្ទ ឬគម្រោង..."
@@ -1047,15 +1336,40 @@ export default function SalesWorkspacePage() {
                       </option>
                     ))}
                   </select>
+
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="date"
+                      value={leadDateFilter}
+                      onChange={(e) => setLeadDateFilter(e.target.value)}
+                      className={`w-full px-3 py-2.5 text-sm border rounded-xl cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#b59472]/40 ${
+                        leadDateFilter
+                          ? 'bg-[#b59472]/10 border-[#b59472] text-[#8a6a47] font-semibold'
+                          : 'bg-white border-slate-200 text-slate-700'
+                      }`}
+                      title="ជ្រើសរើសថ្ងៃ Follow-up"
+                    />
+                    {leadDateFilter && (
+                      <button
+                        type="button"
+                        onClick={() => setLeadDateFilter('')}
+                        className="px-2.5 py-2.5 text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl transition flex-shrink-0"
+                        title="សម្អាតថ្ងៃ (បង្ហាញទាំងអស់)"
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
                 </div>
 
                 <div className="flex flex-wrap gap-2">
                   {[
-                    { value: 'all', label: `ទាំងអស់ (${scopedLeads.length.toLocaleString()})` },
-                    { value: 'new', label: `ថ្មី (${kpi.newCount.toLocaleString()})` },
-                    { value: 'contacting', label: `កំពុងទំនាក់ទំនង (${kpi.contacting.toLocaleString()})` },
-                    { value: 'viewing', label: `ណាត់មើលបន្ទប់ (${kpi.viewing.toLocaleString()})` },
-                    { value: 'closed', label: `បិទការលក់ (${kpi.closed.toLocaleString()})` },
+                    { value: 'all', label: `ទាំងអស់ (${leadTabCounts.all.toLocaleString()})` },
+                    { value: 'not_followed_up', label: `⏳ មិនទាន់ Follow-up (${leadTabCounts.notFollowedUp.toLocaleString()})` },
+                    { value: 'new', label: `ថ្មី (${leadTabCounts.new.toLocaleString()})` },
+                    { value: 'contacting', label: `កំពុងទំនាក់ទំនង (${leadTabCounts.contacting.toLocaleString()})` },
+                    { value: 'viewing', label: `ណាត់មើលបន្ទប់ (${leadTabCounts.viewing.toLocaleString()})` },
+                    { value: 'closed', label: `បិទការលក់ (${leadTabCounts.closed.toLocaleString()})` },
                   ].map((tab) => (
                     <button
                       key={tab.value}
@@ -1090,7 +1404,7 @@ export default function SalesWorkspacePage() {
                             <th className="px-5 py-3">ឈ្មោះ &amp; ទូរស័ព្ទ</th>
                             <th className="px-4 py-3">គម្រោង</th>
                             {isAdmin && <th className="px-4 py-3">ផ្ទេរ / Assign Sales</th>}
-                            <th className="px-4 py-3">Follow-up ភ្ញៀវ</th>
+                            <th className="px-4 py-3">Follow-up / ប្រវត្តិ Note</th>
                             <th className="px-4 py-3">ស្ថានភាព</th>
                             <th className="px-5 py-3 text-right">សកម្មភាព</th>
                           </tr>
@@ -1099,11 +1413,18 @@ export default function SalesWorkspacePage() {
                           {paginatedLeads.map((lead, idx) => {
                             const tel = formatPhoneLink(lead.phone);
                             const alert = getFollowUpAlert(lead);
+                            const leadLogs = followUpHistoryByLead.get(lead.id) || [];
+                            const latestNote = leadLogs.find((r) => r.note)?.note;
                             return (
                               <tr key={`${lead.id}-${idx}`} className="hover:bg-slate-50/70">
                                 <td className="px-5 py-3.5 whitespace-nowrap">
                                   <p className="font-bold text-slate-900">{lead.name || 'No Name'}</p>
                                   <p className="text-xs text-slate-500">{lead.phone || '-'}</p>
+                                  {lead.created_at && (
+                                    <p className="text-[10px] text-slate-400 mt-0.5">
+                                      📅 បង្កើត: {formatDateOnly(lead.created_at)}
+                                    </p>
+                                  )}
                                   {alert && (
                                     <span
                                       className={`mt-1 inline-block px-2 py-0.5 text-[10px] font-semibold rounded-full border ${alert.badge}`}
@@ -1135,13 +1456,34 @@ export default function SalesWorkspacePage() {
                                     </select>
                                   </td>
                                 )}
-                                <td className="px-4 py-3.5 whitespace-nowrap">
-                                  <input
-                                    type="date"
-                                    value={lead.follow_up_date ? lead.follow_up_date.split('T')[0] : ''}
-                                    onChange={(e) => handleSetFollowUpDate(lead.id, e.target.value)}
-                                    className="text-xs border border-slate-200 rounded-lg px-2 py-1 bg-white"
-                                  />
+                                <td className="px-4 py-3.5 min-w-[200px]">
+                                  <div className="flex flex-col gap-1.5">
+                                    <div className="flex items-center gap-1.5">
+                                      <input
+                                        type="date"
+                                        value={lead.follow_up_date ? lead.follow_up_date.split('T')[0] : ''}
+                                        onChange={(e) => handleSetFollowUpDate(lead.id, e.target.value)}
+                                        className="text-xs border border-slate-200 rounded-lg px-2 py-1 bg-white"
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() => setHistoryLead(lead)}
+                                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-bold rounded-lg border border-[#b59472]/50 bg-[#b59472]/10 text-[#8a6a47] hover:bg-[#b59472]/20 whitespace-nowrap transition"
+                                        title="ចុចមើលប្រវត្តិ Follow-up & Note"
+                                      >
+                                        🔁 {leadLogs.length} ដង
+                                      </button>
+                                    </div>
+                                    {latestNote && (
+                                      <p
+                                        onClick={() => setHistoryLead(lead)}
+                                        className="text-[11px] text-slate-500 truncate max-w-[220px] cursor-pointer hover:text-slate-800"
+                                        title={latestNote}
+                                      >
+                                        📝 {latestNote}
+                                      </p>
+                                    )}
+                                  </div>
                                 </td>
                                 <td className="px-4 py-3.5 whitespace-nowrap">
                                   <select
@@ -1175,6 +1517,15 @@ export default function SalesWorkspacePage() {
                                     >
                                       កែ
                                     </button>
+                                    {isAdmin && (
+                                      <button
+                                        type="button"
+                                        onClick={() => handleDeleteLead(lead)}
+                                        className="px-2.5 py-1.5 text-xs font-medium text-red-600 bg-red-50 border border-red-100 rounded-lg hover:bg-red-100 transition"
+                                      >
+                                        លុប
+                                      </button>
+                                    )}
                                   </div>
                                 </td>
                               </tr>
@@ -1235,6 +1586,7 @@ export default function SalesWorkspacePage() {
                 <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
                   {appointmentLeads.map((l, idx) => {
                     const tel = formatPhoneLink(l.phone);
+                    const leadLogs = followUpHistoryByLead.get(l.id) || [];
                     return (
                       <div
                         key={`${l.id}-${idx}`}
@@ -1249,6 +1601,13 @@ export default function SalesWorkspacePage() {
                             {l.project || 'L Tower'}
                           </span>
                         </div>
+                        <button
+                          type="button"
+                          onClick={() => setHistoryLead(l)}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold rounded-full border border-[#b59472]/50 bg-white text-[#8a6a47] hover:bg-[#b59472]/10"
+                        >
+                          🔁 Follow-up {leadLogs.length} ដង (មើល Note)
+                        </button>
                         {l.notes && <p className="text-xs text-slate-600">{l.notes}</p>}
                         <div className="flex items-center gap-2 pt-2">
                           {tel && (
@@ -1266,6 +1625,15 @@ export default function SalesWorkspacePage() {
                           >
                             កែ
                           </button>
+                          {isAdmin && (
+                            <button
+                              type="button"
+                              onClick={() => handleDeleteLead(l)}
+                              className="px-3 py-1.5 text-xs font-medium text-red-600 bg-red-50 border border-red-100 rounded-lg hover:bg-red-100 transition"
+                            >
+                              លុប
+                            </button>
+                          )}
                         </div>
                       </div>
                     );
@@ -1275,9 +1643,218 @@ export default function SalesWorkspacePage() {
             </div>
           )}
 
+          {/* ================= TAB 4: FOLLOW-UP LOG TABLE ================= */}
+          {activeTab === 'followups' && (
+            <div className="space-y-4">
+              {/* Filter Bar */}
+              <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <input
+                  type="text"
+                  placeholder="ស្វែងរកឈ្មោះភ្ញៀវ លេខទូរស័ព្ទ ឬ Note..."
+                  value={followUpSearch}
+                  onChange={(e) => setFollowUpSearch(e.target.value)}
+                  className="flex-1 px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#b59472]/40"
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFollowUpDateFilter('today');
+                      setFollowUpSelectedDate('');
+                    }}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-xl border transition ${
+                      followUpDateFilter === 'today'
+                        ? 'bg-[#b59472] text-white border-[#b59472]'
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    ថ្ងៃនេះ
+                  </button>
+
+                  <input
+                    type="date"
+                    value={followUpSelectedDate}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setFollowUpSelectedDate(val);
+                      setFollowUpDateFilter(val ? 'date' : 'today');
+                    }}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-xl border transition cursor-pointer ${
+                      followUpDateFilter === 'date'
+                        ? 'bg-[#b59472] text-white border-[#b59472]'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFollowUpDateFilter('all');
+                      setFollowUpSelectedDate('');
+                    }}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-xl border transition ${
+                      followUpDateFilter === 'all'
+                        ? 'bg-[#b59472] text-white border-[#b59472]'
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    ទាំងអស់
+                  </button>
+                </div>
+              </div>
+
+              {/* Table */}
+              <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+                  <h2 className="font-bold text-sm text-slate-800">
+                    📋 ប្រវត្តិ Follow-up របស់ផ្នែកលក់ ({filteredFollowUpRows.length.toLocaleString()} ដង)
+                  </h2>
+                </div>
+
+                {filteredFollowUpRows.length === 0 ? (
+                  <p className="p-10 text-center text-sm text-slate-400">
+                    មិនមានសកម្មភាព Follow-up នៅក្នុងចន្លោះពេលនេះទេ
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm text-left">
+                      <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 text-xs uppercase tracking-wider">
+                        <tr>
+                          <th className="px-4 py-3 whitespace-nowrap">ម៉ោង / កាលបរិច្ឆេទ</th>
+                          <th className="px-4 py-3 whitespace-nowrap">អតិថិជន</th>
+                          <th className="px-4 py-3 whitespace-nowrap">គម្រោង</th>
+                          <th className="px-4 py-3 whitespace-nowrap">សកម្មភាព</th>
+                          <th className="px-4 py-3 min-w-[220px]">ចំណាំ (Note)</th>
+                          {isAdmin && <th className="px-4 py-3 whitespace-nowrap">Sales</th>}
+                          <th className="px-4 py-3 text-right whitespace-nowrap">សកម្មភាព</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {filteredFollowUpRows.map((log, i) => {
+                          const lead = log.lead_id ? leadMap.get(log.lead_id) : undefined;
+                          const tel = formatPhoneLink(lead?.phone);
+                          const cleanNote = (log.note || '-').replace(/^.*ចំណាំ:\s*/, '');
+                          return (
+                            <tr key={`${log.lead_id}-${log.created_at}-${i}`} className="hover:bg-slate-50/70">
+                              <td className="px-4 py-3 whitespace-nowrap text-xs text-slate-500">
+                                {formatLogDateTime(log.created_at)}
+                              </td>
+                              <td className="px-4 py-3 whitespace-nowrap">
+                                <p className="font-bold text-slate-900">{lead?.name || 'No Name'}</p>
+                                <p className="text-xs text-slate-500">{lead?.phone || '-'}</p>
+                              </td>
+                              <td className="px-4 py-3 whitespace-nowrap text-slate-700">
+                                {lead?.project || '-'}
+                              </td>
+                              <td className="px-4 py-3 whitespace-nowrap">
+                                <span className="inline-block px-2.5 py-1 text-[11px] font-semibold rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+                                  {formatActionLabel(log.action_type)}
+                                </span>
+                              </td>
+                              <td className="px-4 py-3 text-xs text-slate-700 whitespace-pre-wrap leading-relaxed">
+                                {cleanNote}
+                              </td>
+                              {isAdmin && (
+                                <td className="px-4 py-3 whitespace-nowrap text-xs font-medium text-slate-700">
+                                  {getRepName(log.sales_id)}
+                                </td>
+                              )}
+                              <td className="px-4 py-3 text-right whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1.5">
+                                  {tel && (
+                                    <a
+                                      href={`tel:${tel}`}
+                                      className="px-2.5 py-1 text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg hover:bg-emerald-100"
+                                    >
+                                      Call
+                                    </a>
+                                  )}
+                                  {lead && (
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditModal(lead)}
+                                      className="px-2.5 py-1 text-xs font-medium bg-slate-50 text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-100"
+                                    >
+                                      កែ
+                                    </button>
+                                  )}
+                                  {isAdmin && lead && (
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteLead(lead)}
+                                      className="px-2.5 py-1 text-xs font-medium text-red-600 bg-red-50 border border-red-100 rounded-lg hover:bg-red-100 transition"
+                                    >
+                                      លុប
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
+              </div>
+            </div>
+          )}
+
           <p className="text-center text-xs text-slate-400 pt-2">© 2026 L Tower</p>
         </div>
       </main>
+
+      {/* Follow-up History & Notes Modal (Read-only) */}
+      {historyLead && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-4">
+          <div className="w-full max-w-lg bg-white rounded-2xl shadow-2xl border border-slate-100 p-6 max-h-[85vh] flex flex-col">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3 mb-4">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  📝 Story &amp; Note របស់ភ្ញៀវ
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  👤 <strong>{historyLead.name || 'No Name'}</strong>{' '}
+                  {historyLead.phone ? `• ${historyLead.phone}` : ''} • 🔁 Follow-up{' '}
+                  <strong className="text-[#9c7954]">{allLeadLogs.length} ដង</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setHistoryLead(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
+              {activeNoteStories.length === 0 ? (
+                <div className="py-10 text-center text-sm text-slate-400">
+                  មិនទាន់មាន Note ដែល Sales បានកត់ត្រាសម្រាប់ភ្ញៀវនេះទេ
+                </div>
+              ) : (
+                activeNoteStories.map((log, i) => (
+                  <div
+                    key={`${log.lead_id}-${log.created_at}-${i}`}
+                    className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1.5"
+                  >
+                    <p className="text-sm text-slate-800 whitespace-pre-wrap leading-relaxed">
+                      {(log.note || '').replace(/^.*ចំណាំ:\s*/, '')}
+                    </p>
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400 pt-1">
+                      <span>{formatLogDateTime(log.created_at)}</span>
+                      {isAdmin && log.sales_id && (
+                        <span>Sales: {getRepName(log.sales_id)}</span>
+                      )}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Add / Edit Lead Modal */}
       {showModal && (
@@ -1287,6 +1864,12 @@ export default function SalesWorkspacePage() {
               {editingLead ? 'កែប្រែព័ត៌មានអតិថិជន' : 'បន្ថែមអតិថិជនថ្មី'}
             </h3>
             <form onSubmit={handleSaveLead} className="space-y-3">
+              {!editingLead && formCreatedDatePreview && (
+                <div className="px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex items-center justify-between">
+                  <span>📅 ថ្ងៃបង្កើតភ្ញៀវថ្មី</span>
+                  <strong className="text-slate-900">{formatDateOnly(formCreatedDatePreview)}</strong>
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-medium text-slate-600 mb-1">ឈ្មោះអតិថិជន *</label>
                 <input
@@ -1336,15 +1919,17 @@ export default function SalesWorkspacePage() {
                   </select>
                 </div>
               </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">ថ្ងៃ Follow-up ភ្ញៀវ</label>
-                <input
-                  type="date"
-                  value={formFollowUpDate}
-                  onChange={(e) => setFormFollowUpDate(e.target.value)}
-                  className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl"
-                />
-              </div>
+              {editingLead && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">ថ្ងៃ Follow-up ភ្ញៀវ</label>
+                  <input
+                    type="date"
+                    value={formFollowUpDate}
+                    onChange={(e) => setFormFollowUpDate(e.target.value)}
+                    className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl"
+                  />
+                </div>
+              )}
               {isAdmin && (
                 <div>
                   <label className="block text-xs font-medium text-slate-600 mb-1">បែងចែកឱ្យ Sales</label>
@@ -1363,7 +1948,7 @@ export default function SalesWorkspacePage() {
                 </div>
               )}
               <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">កំណត់ចំណាំ</label>
+                <label className="block text-xs font-medium text-slate-600 mb-1">កំណត់ចំណាំ (Note)</label>
                 <textarea
                   rows={3}
                   value={formNotes}
