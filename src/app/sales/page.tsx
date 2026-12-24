@@ -441,9 +441,14 @@ export default function SalesWorkspacePage() {
           return;
         }
 
+        // កំណត់ថាជា Sales ម្នាក់ណាពិតប្រាកដ
+        const targetSalesId = isAdmin
+          ? (payload.assigned_to || userId)
+          : userId;
+
         await logFollowUpActivity(
           editingLead.id,
-          userId,
+          targetSalesId,
           'edit_lead',
           formFollowUpDate ? `កែប្រែ និងណាត់ Follow-up ថ្ងៃ ${formFollowUpDate}` : 'កែប្រែព័ត៌មានភ្ញៀវ'
         );
@@ -454,13 +459,13 @@ export default function SalesWorkspacePage() {
           .select('id', { count: 'exact', head: true })
           .eq('lead_id', editingLead.id);
 
-        // ២. រាប់សរុបថ្ងៃនេះរបស់ Sales ម្នាក់នេះ
+        // ២. រាប់សរុបថ្ងៃនេះរបស់ Sales ម្នាក់នោះដាច់ដោយឡែក
         const startOfToday = new Date();
         startOfToday.setHours(0, 0, 0, 0);
         const { data: myTodayLogs } = await supabase
           .from('follow_up_logs')
           .select('lead_id')
-          .eq('sales_id', userId)
+          .eq('sales_id', targetSalesId)
           .gte('created_at', startOfToday.toISOString());
 
         const todayActions = myTodayLogs?.length || 1;
@@ -505,7 +510,8 @@ export default function SalesWorkspacePage() {
         }
 
         if (inserted?.id) {
-          await logFollowUpActivity(inserted.id, userId, 'create_lead', 'បន្ថែមអតិថិជនថ្មី');
+          const targetSalesId = isAdmin ? (assignedTo || userId) : userId;
+          await logFollowUpActivity(inserted.id, targetSalesId, 'create_lead', 'បន្ថែមអតិថិជនថ្មី');
         }
 
         const targetRepName = isAdmin ? getRepName(assignedTo) : userName || userEmail || 'Sales';
@@ -550,9 +556,15 @@ export default function SalesWorkspacePage() {
       )
     );
 
+    const updatedLead = leads.find((l) => l.id === leadId);
+    // កំណត់ថាជា Sales ម្នាក់ណាពិតប្រាកដ
+    const targetSalesId = isAdmin
+      ? (updatedLead?.assigned_to || userId)
+      : userId;
+
     await logFollowUpActivity(
       leadId,
-      userId,
+      targetSalesId,
       'next_follow_up',
       dateValue ? `ណាត់ Follow-up ថ្ងៃ ${dateValue}` : 'លុបថ្ងៃ Follow-up'
     );
@@ -563,13 +575,13 @@ export default function SalesWorkspacePage() {
       .select('id', { count: 'exact', head: true })
       .eq('lead_id', leadId);
 
-    // ២. រាប់សរុបថ្ងៃនេះរបស់ Sales ម្នាក់នេះ (បានប៉ុន្មានដង និងប៉ុន្មាននាក់)
+    // ២. រាប់សរុបថ្ងៃនេះរបស់ Sales ម្នាក់នោះដាច់ដោយឡែក
     const startOfToday = new Date();
     startOfToday.setHours(0, 0, 0, 0);
     const { data: myTodayLogs } = await supabase
       .from('follow_up_logs')
       .select('lead_id')
-      .eq('sales_id', userId)
+      .eq('sales_id', targetSalesId)
       .gte('created_at', startOfToday.toISOString());
 
     const todayActions = myTodayLogs?.length || 1;
@@ -577,7 +589,6 @@ export default function SalesWorkspacePage() {
       new Set((myTodayLogs || []).map((r) => r.lead_id).filter(Boolean)).size || 1;
 
     // ៣. ផ្ញើសារចូល Telegram Topic របស់ Sales
-    const updatedLead = leads.find((l) => l.id === leadId);
     const targetRepName = isAdmin
       ? getRepName(updatedLead?.assigned_to)
       : userName || userEmail || 'Sales';
@@ -609,10 +620,11 @@ export default function SalesWorkspacePage() {
         prev.map((l) => (l.id === leadId ? { ...l, status: newStatus, updated_at: nowIso } : l))
       )
     );
-    await logFollowUpActivity(leadId, userId, 'status_change', `ប្តូរស្ថានភាពជា ${newStatus}`);
+    const updatedLead = leads.find((l) => l.id === leadId);
+    const targetSalesId = isAdmin ? (updatedLead?.assigned_to || userId) : userId;
+    await logFollowUpActivity(leadId, targetSalesId, 'status_change', `ប្តូរស្ថានភាពជា ${newStatus}`);
     flashNotice('✅ បានផ្លាស់ប្តូរស្ថានភាពរួចរាល់!');
 
-    const updatedLead = leads.find((l) => l.id === leadId);
     const targetRepName = isAdmin
       ? getRepName(updatedLead?.assigned_to)
       : userName || userEmail || 'Sales';
