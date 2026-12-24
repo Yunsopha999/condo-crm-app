@@ -612,7 +612,7 @@ export default function UnitsInventoryPage() {
 
       {/* Sidebar */}
       <aside className="w-full lg:w-64 bg-[#0f172a] text-slate-200 flex-shrink-0 flex flex-col lg:sticky lg:top-0 lg:h-screen z-40">
-        <div className="p-4 lg:p-5 border-b border-slate-800/80 flex items-center justify-between gap-3">
+        <div className="p-4 border-b border-slate-800/80 flex items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
             <img
               src="/ltower-logo.jpg"
@@ -645,26 +645,40 @@ export default function UnitsInventoryPage() {
 
         <div className={`${mobileMenuOpen ? 'flex' : 'hidden'} lg:flex flex-col flex-1 overflow-y-auto`}>
           <nav className="p-3 space-y-1 flex-1 overflow-y-auto">
-            <p className="px-3 pt-2 pb-1.5 text-xs font-bold text-[#d6b99a] uppercase tracking-wider">
+            <p className="px-3 pt-1 pb-1.5 text-[11px] font-bold text-[#d6b99a] uppercase tracking-wider">
               ម៉ឺនុយមេ
             </p>
-            {isAdmin && (
-              <Link
-                href="/admin"
-                onClick={() => setMobileMenuOpen(false)}
-                className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl hover:bg-slate-800/80 text-slate-300 text-sm transition"
-              >
-                <span>📊</span>
-                <span>Admin Dashboard</span>
-              </Link>
-            )}
             <Link
-              href="/sales"
+              href="/sales?tab=overview"
+              onClick={() => setMobileMenuOpen(false)}
+              className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl hover:bg-slate-800/80 text-slate-300 text-sm transition"
+            >
+              <span>🏠</span>
+              <span>ទំព័រដើម</span>
+            </Link>
+            <Link
+              href="/sales?tab=leads"
               onClick={() => setMobileMenuOpen(false)}
               className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl hover:bg-slate-800/80 text-slate-300 text-sm transition"
             >
               <span>👥</span>
-              <span>Sales Workspace</span>
+              <span>អតិថិជន (Leads)</span>
+            </Link>
+            <Link
+              href="/sales?tab=appointments"
+              onClick={() => setMobileMenuOpen(false)}
+              className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl hover:bg-slate-800/80 text-slate-300 text-sm transition"
+            >
+              <span>📅</span>
+              <span>ការណាត់ជួប</span>
+            </Link>
+            <Link
+              href="/sales?tab=followups"
+              onClick={() => setMobileMenuOpen(false)}
+              className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl hover:bg-slate-800/80 text-slate-300 text-sm transition"
+            >
+              <span>📋</span>
+              <span>តារាង Follow-up</span>
             </Link>
             <Link
               href="/units"
@@ -679,11 +693,27 @@ export default function UnitsInventoryPage() {
                 {units.length.toLocaleString()}
               </span>
             </Link>
+
+            {isAdmin && (
+              <>
+                <p className="px-3 pt-4 pb-1.5 text-[11px] font-bold text-[#d6b99a] uppercase tracking-wider">
+                  ផ្នែកគ្រប់គ្រង
+                </p>
+                <Link
+                  href="/admin"
+                  onClick={() => setMobileMenuOpen(false)}
+                  className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl hover:bg-slate-800/80 text-slate-300 text-sm transition"
+                >
+                  <span>📊</span>
+                  <span>Admin Dashboard</span>
+                </Link>
+              </>
+            )}
           </nav>
 
           <div className="p-3 border-t border-slate-800/80 space-y-2 bg-[#0f172a]">
-            <div className="flex items-center gap-3 px-2.5 py-2 rounded-xl bg-slate-800/60">
-              <div className="w-9 h-9 rounded-full bg-[#b59472] text-white flex items-center justify-center font-bold text-xs flex-shrink-0">
+            <div className="flex items-center gap-2.5 px-2.5 py-2 rounded-xl bg-slate-800/60">
+              <div className="w-8 h-8 rounded-full bg-[#b59472] text-white flex items-center justify-center font-bold text-xs flex-shrink-0">
                 {getInitials(userName, userEmail)}
               </div>
               <div className="min-w-0 flex-1">

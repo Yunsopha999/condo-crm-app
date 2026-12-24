@@ -15,6 +15,7 @@ interface Lead {
   notes?: string | null;
   assigned_to?: string | null;
   follow_up_date?: string | null;
+  updated_at?: string | null;
   created_at?: string;
 }
 
@@ -23,6 +24,14 @@ interface Profile {
   full_name?: string | null;
   email?: string | null;
   role?: string | null;
+}
+
+interface FollowUpLogRow {
+  lead_id: string | null;
+  sales_id: string | null;
+  action_type?: string | null;
+  note?: string | null;
+  created_at: string;
 }
 
 export type DailyFollowUpStat = {
@@ -50,9 +59,28 @@ const getInitials = (name?: string | null, email?: string | null) => {
   return source.slice(0, 2).toUpperCase();
 };
 
+const formatPhoneLink = (phone?: string | null) => (phone || '').replace(/[^\d+]/g, '');
+
 const statusMeta = (status?: string | null) => {
   const s = (status || 'new').toLowerCase();
   return STATUS_OPTIONS.find((o) => o.value === s) || STATUS_OPTIONS[0];
+};
+
+const formatActionLabel = (actionType?: string | null) => {
+  switch (actionType) {
+    case 'create_lead':
+      return '🆕 បន្ថែមថ្មី';
+    case 'edit_lead':
+      return '✏️ កែប្រែព័ត៌មាន';
+    case 'next_follow_up':
+      return '📅 ណាត់ Follow-up';
+    case 'status_change':
+      return '🔄 ប្តូរស្ថានភាព';
+    case 'restored_follow_up':
+      return '📌 ទិន្នន័យ Follow-up';
+    default:
+      return '📝 Follow-up';
+  }
 };
 
 const formatDate = (iso?: string | null) => {
@@ -71,6 +99,73 @@ const formatDate = (iso?: string | null) => {
   }
 };
 
+const formatDateOnly = (iso?: string) => {
+  if (!iso) return '-';
+  try {
+    return new Date(iso).toLocaleDateString('km-KH', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+    });
+  } catch {
+    return new Date(iso).toLocaleDateString();
+  }
+};
+
+const formatLogDateTime = (iso?: string) => {
+  if (!iso) return '-';
+  try {
+    return new Date(iso).toLocaleString('km-KH', {
+      year: 'numeric',
+      month: 'short',
+      day: 'numeric',
+      hour: '2-digit',
+      minute: '2-digit',
+    });
+  } catch {
+    return new Date(iso).toLocaleString();
+  }
+};
+
+const getFollowUpAlert = (lead: Lead) => {
+  const status = (lead.status || 'new').toLowerCase();
+  if (status === 'closed' || status === 'lost') return null;
+
+  const now = new Date();
+  const todayKey = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}-${String(
+    now.getDate()
+  ).padStart(2, '0')}`;
+
+  if (lead.follow_up_date) {
+    const raw = lead.follow_up_date.split('T')[0];
+    const target = new Date(lead.follow_up_date);
+    const targetKey = /^\d{4}-\d{2}-\d{2}$/.test(raw)
+      ? raw
+      : `${target.getFullYear()}-${String(target.getMonth() + 1).padStart(2, '0')}-${String(
+          target.getDate()
+        ).padStart(2, '0')}`;
+
+    if (targetKey < todayKey) {
+      return { label: '⚠️ ហួសថ្ងៃ Follow-up', badge: 'bg-red-50 text-red-700 border-red-200' };
+    }
+    if (targetKey === todayKey) {
+      return { label: '🔔 ត្រូវ Follow-up ថ្ងៃនេះ', badge: 'bg-amber-50 text-amber-800 border-amber-300' };
+    }
+  }
+
+  const refDate = lead.updated_at || lead.created_at;
+  if (refDate) {
+    const days = (now.getTime() - new Date(refDate).getTime()) / (1000 * 60 * 60 * 24);
+    if (days >= 3) {
+      return {
+        label: `⏰ ខានទាក់ទង ${Math.floor(days)} ថ្ងៃ`,
+        badge: 'bg-orange-50 text-orange-700 border-orange-200',
+      };
+    }
+  }
+  return null;
+};
+
 // ទាញ Leads លឿនបំផុត (យកតែ column ចាំបាច់ មិនទាញ notes វែងៗមកនាំឱ្យធ្ងន់)
 async function fetchLeadsFast(): Promise<Lead[]> {
   const PAGE_SIZE = 1000;
@@ -80,7 +175,7 @@ async function fetchLeadsFast(): Promise<Lead[]> {
   while (true) {
     const { data, error } = await supabase
       .from('leads')
-      .select('id, name, phone, project, source, status, assigned_to, follow_up_date, created_at')
+      .select('id, name, phone, project, source, status, assigned_to, follow_up_date, updated_at, created_at')
       .order('created_at', { ascending: false })
       .range(from, from + PAGE_SIZE - 1);
 
@@ -163,15 +258,25 @@ const parseCSVLine = (line: string): string[] => {
 export default function AdminDashboardPage() {
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
+  // Navigation tab inside /admin
+  const [activeTab, setActiveTab] = useState<'overview' | 'followups'>('overview');
+  const [followUpDateFilter, setFollowUpDateFilter] = useState<'today' | 'date' | 'all'>('today');
+  const [followUpSelectedDate, setFollowUpSelectedDate] = useState('');
+  const [followUpSearch, setFollowUpSearch] = useState('');
+  const [followUpSalesFilter, setFollowUpSalesFilter] = useState('all');
+  const [dateBounds, setDateBounds] = useState<{ startOfToday: number } | null>(null);
+
   // Mobile Drawer State
   const [drawerOpen, setDrawerOpen] = useState(false);
 
+  const [adminId, setAdminId] = useState('');
   const [adminName, setAdminName] = useState('');
   const [adminEmail, setAdminEmail] = useState('');
 
   const [leads, setLeads] = useState<Lead[]>([]);
   const [profiles, setProfiles] = useState<Profile[]>([]);
   const [todayStats, setTodayStats] = useState<DailyFollowUpStat[]>([]);
+  const [allFollowUpLogs, setAllFollowUpLogs] = useState<FollowUpLogRow[]>([]);
   const [unitsCount, setUnitsCount] = useState(0);
 
   const [loading, setLoading] = useState(true);
@@ -186,6 +291,7 @@ export default function AdminDashboardPage() {
   const [statusFilter, setStatusFilter] = useState('all');
   const [assigneeFilter, setAssigneeFilter] = useState('all');
   const [sourceFilter, setSourceFilter] = useState('all');
+  const [leadDateFilter, setLeadDateFilter] = useState('');
   const [currentPage, setCurrentPage] = useState(1);
 
   // Bulk Selection
@@ -203,8 +309,12 @@ export default function AdminDashboardPage() {
   const [formStatus, setFormStatus] = useState('new');
   const [formAssignee, setFormAssignee] = useState('');
   const [formFollowUpDate, setFormFollowUpDate] = useState('');
+  const [formCreatedDatePreview, setFormCreatedDatePreview] = useState('');
   const [formNotes, setFormNotes] = useState('');
   const [saving, setSaving] = useState(false);
+
+  // Follow-up History Modal
+  const [historyLead, setHistoryLead] = useState<Lead | null>(null);
 
   const flashNotice = (msg: string) => {
     setNoticeMsg(msg);
@@ -226,6 +336,49 @@ export default function AdminDashboardPage() {
     }).catch(() => {});
   };
 
+  // កត់ត្រាប្រវត្តិ Follow-up ចូល Supabase + ទាញស្ថិតិ uniqueLeads & totalActions ពិតភ្លាមៗ
+  const logFollowUpActivity = async (
+    leadId: string,
+    salesId: string,
+    actionType: string,
+    note?: string
+  ) => {
+    if (!salesId) return;
+    const nowIso = new Date().toISOString();
+    const { error } = await supabase.from('follow_up_logs').insert({
+      lead_id: leadId,
+      sales_id: salesId,
+      action_type: actionType,
+      note: note || null,
+    });
+    if (error) {
+      console.error('Error logging follow-up:', error?.message || error);
+      return;
+    }
+    const newLog: FollowUpLogRow = {
+      lead_id: leadId,
+      sales_id: salesId,
+      action_type: actionType,
+      note: note || null,
+      created_at: nowIso,
+    };
+    setAllFollowUpLogs((prev) => [newLog, ...prev]);
+
+    // ទាញតួលេខ totalActions និង uniqueLeads ពិតពី Supabase ភ្លាមៗ
+    fetchTodayFollowUpStats().then(setTodayStats).catch(() => {});
+  };
+
+  const loadAllFollowUpLogs = async () => {
+    const { data, error } = await supabase
+      .from('follow_up_logs')
+      .select('lead_id, sales_id, action_type, note, created_at')
+      .order('created_at', { ascending: false })
+      .limit(5000);
+    if (!error && data) {
+      setAllFollowUpLogs(data);
+    }
+  };
+
   const loadData = async () => {
     setLoading(true);
     setErrorMsg(null);
@@ -239,6 +392,7 @@ export default function AdminDashboardPage() {
         return;
       }
 
+      setAdminId(user.id);
       setAdminEmail(user.email || '');
 
       const { data: myProfile } = await supabase
@@ -260,7 +414,7 @@ export default function AdminDashboardPage() {
           'Admin'
       );
 
-      // ទាញទិន្នន័យទាំងអស់ព្រមគ្នា (លឿនជាងមុន)
+      // ទាញទិន្នន័យទាំងអស់ព្រមគ្នា
       const [leadsData, profilesRes, statsData, unitsRes] = await Promise.all([
         fetchLeadsFast(),
         supabase
@@ -269,6 +423,7 @@ export default function AdminDashboardPage() {
           .order('full_name', { ascending: true }),
         fetchTodayFollowUpStats(),
         supabase.from('units').select('*', { count: 'exact', head: true }),
+        loadAllFollowUpLogs(),
       ]);
 
       setLeads(leadsData || []);
@@ -285,10 +440,12 @@ export default function AdminDashboardPage() {
   };
 
   useEffect(() => {
+    const startOfToday = new Date();
+    startOfToday.setHours(0, 0, 0, 0);
+    setDateBounds({ startOfToday: startOfToday.getTime() });
     loadData();
   }, []);
 
-  // Close drawer on Escape key
   useEffect(() => {
     if (!drawerOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
@@ -298,25 +455,39 @@ export default function AdminDashboardPage() {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [drawerOpen]);
 
-  // Reset to page 1 when filters change
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, projectFilter, statusFilter, sourceFilter, assigneeFilter]);
+  }, [searchQuery, projectFilter, statusFilter, sourceFilter, assigneeFilter, leadDateFilter]);
 
-  // Sales team members
   const salesTeam = useMemo(() => {
     const onlySales = profiles.filter((p) => (p.role || 'sales').toLowerCase() === 'sales');
     return onlySales.length > 0 ? onlySales : profiles;
   }, [profiles]);
 
-  // Team Follow-up Total Today
   const teamTodaySummary = useMemo(() => {
     const totalActions = todayStats.reduce((sum, s) => sum + s.totalActions, 0);
     const totalUniqueLeads = todayStats.reduce((sum, s) => sum + s.uniqueLeads, 0);
     return { totalActions, totalUniqueLeads };
   }, [todayStats]);
 
-  // Overall KPIs & Funnel
+  // ប្រវត្តិ Follow-up តាម Lead ម្នាក់ៗ
+  const followUpHistoryByLead = useMemo(() => {
+    const map = new Map<string, FollowUpLogRow[]>();
+    allFollowUpLogs.forEach((row) => {
+      if (!row.lead_id) return;
+      const list = map.get(row.lead_id) || [];
+      list.push(row);
+      map.set(row.lead_id, list);
+    });
+    return map;
+  }, [allFollowUpLogs]);
+
+  const leadMap = useMemo(() => {
+    const map = new Map<string, Lead>();
+    leads.forEach((l) => map.set(l.id, l));
+    return map;
+  }, [leads]);
+
   const funnel = useMemo(() => {
     const total = leads.length;
     const contacting = leads.filter((l) =>
@@ -327,7 +498,6 @@ export default function AdminDashboardPage() {
     ).length;
     const closed = leads.filter((l) => (l.status || '').toLowerCase() === 'closed').length;
     const unassigned = leads.filter((l) => !l.assigned_to).length;
-
     const pct = (val: number) => (total === 0 ? 0 : Math.round((val / total) * 100));
 
     return {
@@ -342,7 +512,6 @@ export default function AdminDashboardPage() {
     };
   }, [leads]);
 
-  // Sales Leaderboard (Merged with Today Follow-up Stats)
   const leaderboard = useMemo(() => {
     return salesTeam
       .map((member) => {
@@ -366,7 +535,7 @@ export default function AdminDashboardPage() {
       .sort((a, b) => b.closed - a.closed || b.rate - a.rate || b.total - a.total);
   }, [salesTeam, leads, todayStats]);
 
-  // Filtered Leads
+  // Filtered Leads (រួមទាំង «មិនទាន់ Follow-up» និង «ថ្ងៃ Follow-up»)
   const filteredLeads = useMemo(() => {
     return leads.filter((l) => {
       const q = searchQuery.toLowerCase().trim();
@@ -377,28 +546,75 @@ export default function AdminDashboardPage() {
         (l.project || '').toLowerCase().includes(q) ||
         (l.source || '').toLowerCase().includes(q);
       const matchProject = projectFilter === 'all' || l.project === projectFilter;
-      const matchStatus =
-        statusFilter === 'all' || (l.status || 'new').toLowerCase() === statusFilter;
-      const matchSource =
-        sourceFilter === 'all' || (l.source || 'Other') === sourceFilter;
+      const matchSource = sourceFilter === 'all' || (l.source || 'Other') === sourceFilter;
       const matchAssignee =
         assigneeFilter === 'all'
           ? true
           : assigneeFilter === 'unassigned'
           ? !l.assigned_to
           : l.assigned_to === assigneeFilter;
-      return matchSearch && matchProject && matchStatus && matchSource && matchAssignee;
-    });
-  }, [leads, searchQuery, projectFilter, statusFilter, sourceFilter, assigneeFilter]);
 
-  // Paginated Leads for fast table rendering
+      let matchStatus = true;
+      if (statusFilter === 'not_followed_up') {
+        const st = (l.status || 'new').toLowerCase();
+        if (st === 'closed' || st === 'lost') {
+          matchStatus = false;
+        } else {
+          const logs = followUpHistoryByLead.get(l.id) || [];
+          matchStatus = logs.length === 0 && !l.follow_up_date;
+        }
+      } else if (statusFilter !== 'all') {
+        matchStatus = (l.status || 'new').toLowerCase() === statusFilter;
+      }
+
+      let matchDate = true;
+      if (leadDateFilter) {
+        if (!l.follow_up_date) {
+          matchDate = false;
+        } else {
+          const raw = l.follow_up_date.split('T')[0];
+          matchDate = raw === leadDateFilter;
+        }
+      }
+
+      return matchSearch && matchProject && matchStatus && matchSource && matchAssignee && matchDate;
+    });
+  }, [leads, searchQuery, projectFilter, statusFilter, sourceFilter, assigneeFilter, leadDateFilter, followUpHistoryByLead]);
+
   const totalPages = Math.max(1, Math.ceil(filteredLeads.length / TABLE_PAGE_SIZE));
   const paginatedLeads = useMemo(() => {
     const start = (currentPage - 1) * TABLE_PAGE_SIZE;
     return filteredLeads.slice(start, start + TABLE_PAGE_SIZE);
   }, [filteredLeads, currentPage]);
 
-  // Checkbox selection helpers (for current page)
+  // ទិន្នន័យសម្រាប់តារាង Follow-up ដាច់ដោយឡែក
+  const filteredFollowUpRows = useMemo(() => {
+    const q = followUpSearch.toLowerCase().trim();
+    return allFollowUpLogs.filter((log) => {
+      if (!log.lead_id) return false;
+      if (followUpSalesFilter !== 'all' && log.sales_id !== followUpSalesFilter) return false;
+
+      if (followUpDateFilter === 'today' && dateBounds) {
+        if (new Date(log.created_at).getTime() < dateBounds.startOfToday) return false;
+      } else if (followUpDateFilter === 'date' && followUpSelectedDate) {
+        const d = new Date(log.created_at);
+        const yyyy = d.getFullYear();
+        const mm = String(d.getMonth() + 1).padStart(2, '0');
+        const dd = String(d.getDate()).padStart(2, '0');
+        if (`${yyyy}-${mm}-${dd}` !== followUpSelectedDate) return false;
+      }
+
+      if (q) {
+        const lead = leadMap.get(log.lead_id);
+        const matchName = (lead?.name || '').toLowerCase().includes(q);
+        const matchPhone = (lead?.phone || '').toLowerCase().includes(q);
+        const matchNote = (log.note || '').toLowerCase().includes(q);
+        if (!matchName && !matchPhone && !matchNote) return false;
+      }
+      return true;
+    });
+  }, [allFollowUpLogs, followUpSalesFilter, followUpDateFilter, followUpSelectedDate, followUpSearch, leadMap, dateBounds]);
+
   const allPageSelected =
     paginatedLeads.length > 0 && paginatedLeads.every((l) => selectedIds.includes(l.id));
 
@@ -418,7 +634,6 @@ export default function AdminDashboardPage() {
     );
   };
 
-  // Open Add / Edit Modal
   const openAddModal = () => {
     setEditingLead(null);
     setFormName('');
@@ -428,6 +643,7 @@ export default function AdminDashboardPage() {
     setFormStatus('new');
     setFormAssignee('');
     setFormFollowUpDate('');
+    setFormCreatedDatePreview(new Date().toISOString());
     setFormNotes('');
     setShowModal(true);
   };
@@ -441,10 +657,10 @@ export default function AdminDashboardPage() {
     setFormStatus((lead.status || 'new').toLowerCase());
     setFormAssignee(lead.assigned_to || '');
     setFormFollowUpDate(lead.follow_up_date ? lead.follow_up_date.split('T')[0] : '');
+    setFormCreatedDatePreview('');
     setFormNotes(lead.notes || '');
     setShowModal(true);
 
-    // ទាញ notes របស់ភ្ញៀវនាក់នេះតែម្នាក់គត់ពេលបើកផ្ទាំងកែប្រែ
     const { data } = await supabase
       .from('leads')
       .select('notes')
@@ -455,25 +671,31 @@ export default function AdminDashboardPage() {
     }
   };
 
-  // Save Lead (Add / Edit) + Telegram Notify
+  // Save Lead (Add / Edit) + Log Follow-up + Telegram Notify
   const handleSaveLead = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formName.trim()) return;
     setSaving(true);
     try {
+      const nowIso = new Date().toISOString();
+      const isoFollowUp =
+        editingLead && formFollowUpDate ? `${formFollowUpDate}T12:00:00.000Z` : null;
+
       const payload = {
         name: formName.trim(),
         phone: formPhone.trim() || null,
         project: formProject,
         source: formSource,
         status: formStatus,
-        follow_up_date: formFollowUpDate ? new Date(formFollowUpDate).toISOString() : null,
+        follow_up_date: isoFollowUp,
         notes: formNotes.trim() || null,
         assigned_to: formAssignee || null,
+        updated_at: nowIso,
       };
 
       const notesText = payload.notes ? `\n📝 ចំណាំ: ${payload.notes}` : '';
       const repName = getRepName(payload.assigned_to);
+      const targetSalesId = payload.assigned_to || adminId;
 
       if (editingLead) {
         const { error } = await supabase.from('leads').update(payload).eq('id', editingLead.id);
@@ -482,17 +704,45 @@ export default function AdminDashboardPage() {
           return;
         }
 
+        const noteLogText = [
+          formFollowUpDate ? `ណាត់ Follow-up ថ្ងៃ ${formFollowUpDate}` : '',
+          payload.notes ? `ចំណាំ: ${payload.notes}` : 'កែប្រែព័ត៌មានភ្ញៀវ',
+        ]
+          .filter(Boolean)
+          .join(' • ');
+
+        await logFollowUpActivity(editingLead.id, targetSalesId, 'edit_lead', noteLogText);
+
         sendTelegram(
-          `✏️ <b>Admin បានកែប្រែព័ត៌មានភ្ញៀវ</b>\n👤 ភ្ញៀវ: ${payload.name}\n📞 លេខ: ${payload.phone || 'N/A'}\n🏢 គម្រោង: ${payload.project || 'N/A'}\n📌 ស្ថានភាព: <b>${statusMeta(payload.status).label}</b>\n🧑‍💼 Sales: <b>${repName}</b>${notesText}`,
+          `✏️ <b>Admin បានកែប្រែព័ត៌មានភ្ញៀវ</b>\n👤 ភ្ញៀវ: ${payload.name}\n📞 លេខ: ${payload.phone || 'N/A'}\n🏢 គម្រោង: ${payload.project || 'N/A'}\n📌 ស្ថានភាព: <b>${statusMeta(payload.status).label}</b>${
+            formFollowUpDate ? `\n🗓 ថ្ងៃ Follow-up: <b>${formFollowUpDate}</b>` : ''
+          }\n🧑‍💼 Sales: <b>${repName}</b>${notesText}`,
           repName
         );
 
         flashNotice(`✅ បានកែប្រែព័ត៌មាន ${payload.name} រួចរាល់!`);
       } else {
-        const { error } = await supabase.from('leads').insert(payload);
+        const { data: inserted, error } = await supabase
+          .from('leads')
+          .insert({
+            ...payload,
+            follow_up_date: null,
+            created_at: nowIso,
+          })
+          .select('id')
+          .single();
         if (error) {
           alert(`បរាជ័យក្នុងការបន្ថែមអតិថិជន: ${error.message}`);
           return;
+        }
+
+        if (inserted?.id) {
+          await logFollowUpActivity(
+            inserted.id,
+            targetSalesId,
+            'create_lead',
+            payload.notes ? `បន្ថែមថ្មី • ចំណាំ: ${payload.notes}` : 'បន្ថែមអតិថិជនថ្មី'
+          );
         }
 
         sendTelegram(
@@ -510,12 +760,13 @@ export default function AdminDashboardPage() {
     }
   };
 
-  // Set Follow-up Date inline on table
+  // Set Follow-up Date inline on table (Fixed timezone + logs + Telegram)
   const handleSetFollowUpDate = async (leadId: string, dateValue: string) => {
-    const isoDate = dateValue ? new Date(dateValue).toISOString() : null;
+    const isoDate = dateValue ? `${dateValue}T12:00:00.000Z` : null;
+    const nowIso = new Date().toISOString();
     const { error } = await supabase
       .from('leads')
-      .update({ follow_up_date: isoDate })
+      .update({ follow_up_date: isoDate, updated_at: nowIso })
       .eq('id', leadId);
 
     if (error) {
@@ -524,12 +775,27 @@ export default function AdminDashboardPage() {
     }
 
     setLeads((prev) =>
-      prev.map((l) => (l.id === leadId ? { ...l, follow_up_date: isoDate } : l))
+      prev.map((l) => (l.id === leadId ? { ...l, follow_up_date: isoDate, updated_at: nowIso } : l))
     );
+
+    const updatedLead = leads.find((l) => l.id === leadId);
+    const targetSalesId = updatedLead?.assigned_to || adminId;
+    await logFollowUpActivity(
+      leadId,
+      targetSalesId,
+      'next_follow_up',
+      dateValue ? `ណាត់ Follow-up ថ្ងៃ ${dateValue}` : 'លុបថ្ងៃ Follow-up'
+    );
+
+    const repName = getRepName(updatedLead?.assigned_to);
+    sendTelegram(
+      `📅 <b>Admin កំណត់ថ្ងៃ Follow-up</b>\n👤 ភ្ញៀវ: ${updatedLead?.name || 'N/A'}\n📞 លេខ: ${updatedLead?.phone || 'N/A'}\n🏢 គម្រោង: ${updatedLead?.project || 'L Tower'}\n🗓 ថ្ងៃ Follow-up: <b>${dateValue || 'បានលុប'}</b>\n🧑‍💼 Sales: <b>${repName}</b>`,
+      repName
+    );
+
     flashNotice('✅ បានកត់ត្រាថ្ងៃ Follow-up ភ្ញៀវរួចរាល់!');
   };
 
-  // Single Assign + Telegram Notify
   const handleAssignLead = async (leadId: string, newAssigneeId: string) => {
     const val = newAssigneeId || null;
     const { error } = await supabase
@@ -556,7 +822,6 @@ export default function AdminDashboardPage() {
     flashNotice('✅ បានបែងចែក Lead រួចរាល់!');
   };
 
-  // Bulk Assign + Telegram Notify
   const handleBulkAssign = async () => {
     if (selectedIds.length === 0) return;
     if (!bulkSalesId) {
@@ -596,7 +861,6 @@ export default function AdminDashboardPage() {
     }
   };
 
-  // Single Delete
   const handleDeleteLead = async (lead: Lead) => {
     if (!confirm(`តើបងពិតជាចង់លុប Lead "${lead.name || lead.phone || 'នេះ'}" មែនទេ?`)) {
       return;
@@ -611,7 +875,6 @@ export default function AdminDashboardPage() {
     flashNotice(`✅ បានលុប Lead "${lead.name || 'នេះ'}" រួចរាល់!`);
   };
 
-  // Bulk Delete
   const handleBulkDelete = async () => {
     if (selectedIds.length === 0) return;
     if (!confirm(`តើបងពិតជាចង់លុប Leads ចំនួន ${selectedIds.length} នាក់មែនទេ?`)) {
@@ -632,7 +895,6 @@ export default function AdminDashboardPage() {
     }
   };
 
-  // Auto-Assign (Round-Robin) + Telegram Notify
   const handleAutoAssign = async () => {
     const unassignedLeads = leads.filter((l) => !l.assigned_to);
     if (unassignedLeads.length === 0) {
@@ -686,7 +948,6 @@ export default function AdminDashboardPage() {
     }
   };
 
-  // Import CSV Leads (Batch insert + Auto-Assign by email) + Telegram Notify
   const handleImportCSV = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -795,7 +1056,6 @@ export default function AdminDashboardPage() {
     }
   };
 
-  // Export Leads CSV
   const handleExportCSV = () => {
     const headers = ['name', 'phone', 'project', 'source', 'status', 'assigned_to', 'created_at', 'notes'];
     const escapeCell = (val: any) => {
@@ -829,6 +1089,16 @@ export default function AdminDashboardPage() {
     URL.revokeObjectURL(url);
     flashNotice(`✅ បាន Export ${filteredLeads.length} Leads ចេញជា CSV!`);
   };
+
+  const allLeadLogs = historyLead ? followUpHistoryByLead.get(historyLead.id) || [] : [];
+  const activeNoteStories = allLeadLogs.filter((log) => {
+    const n = (log.note || '').trim();
+    if (!n) return false;
+    if (n === 'កែប្រែព័ត៌មានភ្ញៀវ' || n === 'បន្ថែមអតិថិជនថ្មី' || n === 'លុបថ្ងៃ Follow-up') {
+      return false;
+    }
+    return true;
+  });
 
   const sidebarContent = (
     <>
@@ -866,29 +1136,57 @@ export default function AdminDashboardPage() {
 
       <nav className="p-3 space-y-1 flex-1 overflow-y-auto">
         <p className="px-3 pt-1 pb-1.5 text-[11px] font-bold text-[#d6b99a] uppercase tracking-wider">
-          ម៉ឺនុយគ្រប់គ្រង
+          ម៉ឺនុយមេ
         </p>
         <Link
-          href="/admin"
-          onClick={() => setDrawerOpen(false)}
-          className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-[#b59472]/20 text-[#f1dcc3] font-medium text-sm border border-[#b59472]/30"
-        >
-          <span className="flex items-center gap-3">
-            <span>📊</span>
-            <span>Admin Dashboard</span>
-          </span>
-          <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-slate-800 text-[#d6b99a]">
-            {leads.length}
-          </span>
-        </Link>
-        <Link
-          href="/sales"
+          href="/sales?tab=overview"
           onClick={() => setDrawerOpen(false)}
           className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl hover:bg-slate-800/80 text-slate-300 text-sm transition"
         >
-          <span>👥</span>
-          <span>Sales Workspace</span>
+          <span>🏠</span>
+          <span>ទំព័រដើម</span>
         </Link>
+        <Link
+          href="/sales?tab=leads"
+          onClick={() => setDrawerOpen(false)}
+          className="flex items-center justify-between px-3.5 py-2.5 rounded-xl hover:bg-slate-800/80 text-slate-300 text-sm transition"
+        >
+          <span className="flex items-center gap-3">
+            <span>👥</span>
+            <span>អតិថិជន (Leads)</span>
+          </span>
+          <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-slate-800 text-[#d6b99a] tabular-nums">
+            {leads.length.toLocaleString()}
+          </span>
+        </Link>
+        <Link
+          href="/sales?tab=appointments"
+          onClick={() => setDrawerOpen(false)}
+          className="flex items-center gap-3 px-3.5 py-2.5 rounded-xl hover:bg-slate-800/80 text-slate-300 text-sm transition"
+        >
+          <span>📅</span>
+          <span>ការណាត់ជួប</span>
+        </Link>
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('followups');
+            setDrawerOpen(false);
+          }}
+          className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm transition ${
+            activeTab === 'followups'
+              ? 'bg-[#b59472]/20 text-[#f1dcc3] font-medium border border-[#b59472]/30'
+              : 'hover:bg-slate-800/80 text-slate-300'
+          }`}
+        >
+          <span className="flex items-center gap-3">
+            <span>📋</span>
+            <span>តារាង Follow-up</span>
+          </span>
+          <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-slate-800 text-emerald-300 tabular-nums">
+            {teamTodaySummary.totalActions}
+          </span>
+        </button>
         <Link
           href="/units"
           onClick={() => setDrawerOpen(false)}
@@ -898,10 +1196,31 @@ export default function AdminDashboardPage() {
             <span>🏢</span>
             <span>បញ្ជីបន្ទប់ (Units)</span>
           </span>
-          <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-slate-800 text-emerald-300">
+          <span className="px-2 py-0.5 text-[10px] font-bold rounded-full bg-slate-800 text-emerald-300 tabular-nums">
             {unitsCount}
           </span>
         </Link>
+
+        <p className="px-3 pt-4 pb-1.5 text-[11px] font-bold text-[#d6b99a] uppercase tracking-wider">
+          ផ្នែកគ្រប់គ្រង
+        </p>
+        <button
+          type="button"
+          onClick={() => {
+            setActiveTab('overview');
+            setDrawerOpen(false);
+          }}
+          className={`w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl text-sm transition ${
+            activeTab === 'overview'
+              ? 'bg-[#b59472]/20 text-[#f1dcc3] font-medium border border-[#b59472]/30'
+              : 'hover:bg-slate-800/80 text-slate-300'
+          }`}
+        >
+          <span className="flex items-center gap-3">
+            <span>📊</span>
+            <span>Admin Dashboard</span>
+          </span>
+        </button>
       </nav>
 
       <div className="p-3 border-t border-slate-800/80 space-y-2 flex-shrink-0 bg-[#0f172a]">
@@ -935,7 +1254,7 @@ export default function AdminDashboardPage() {
 
   return (
     <div className="min-h-screen bg-[#f4f6f9] flex flex-col lg:flex-row text-slate-800">
-      {/* Mobile Top Bar (☰ Hamburger + Brand) */}
+      {/* Mobile Top Bar */}
       <header className="lg:hidden sticky top-0 z-30 bg-[#0f172a] text-white px-4 py-3 flex items-center justify-between border-b border-slate-800/80 shadow-sm">
         <div className="flex items-center gap-3 min-w-0">
           <img
@@ -968,7 +1287,7 @@ export default function AdminDashboardPage() {
         </button>
       </header>
 
-      {/* Mobile Slide-Over Drawer + Backdrop */}
+      {/* Mobile Slide-Over Drawer */}
       {drawerOpen && (
         <div className="fixed inset-0 z-40 lg:hidden flex">
           <div
@@ -989,7 +1308,7 @@ export default function AdminDashboardPage() {
       {/* Main Content */}
       <main className="flex-1 p-4 md:p-7 overflow-x-hidden">
         <div className="max-w-7xl mx-auto space-y-5">
-          {/* Header with Verified Tick */}
+          {/* Header */}
           <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm">
             <div className="min-w-0">
               <h1 className="text-xl sm:text-2xl font-bold text-slate-900 flex items-center gap-2">
@@ -1077,7 +1396,7 @@ export default function AdminDashboardPage() {
             </div>
           )}
 
-          {/* Top KPI Summary (Includes Today's Follow-up Summary) */}
+          {/* Top KPI Summary */}
           <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
             <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm">
               <p className="text-[11px] text-slate-500">Leads សរុប</p>
@@ -1108,395 +1427,662 @@ export default function AdminDashboardPage() {
             </div>
           </div>
 
-          {/* Conversion Funnel & Sales Leaderboard */}
-          <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-            <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-5 space-y-4">
-              <div>
-                <h2 className="font-bold text-slate-900 text-sm">📈 Conversion Funnel</h2>
-                <p className="text-xs text-slate-500 mt-0.5">លំហូរពី Lead ថ្មី រហូតដល់បិទការលក់</p>
-              </div>
-              <div className="space-y-3">
-                <div>
-                  <div className="flex justify-between text-xs font-medium mb-1">
-                    <span className="text-slate-700">Leads សរុប</span>
-                    <span className="font-bold text-slate-900">{funnel.total.toLocaleString()} (100%)</span>
+          {activeTab === 'overview' && (
+            <>
+              {/* Conversion Funnel & Sales Leaderboard */}
+              <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
+                <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-5 space-y-4">
+                  <div>
+                    <h2 className="font-bold text-slate-900 text-sm">📈 Conversion Funnel</h2>
+                    <p className="text-xs text-slate-500 mt-0.5">លំហូរពី Lead ថ្មី រហូតដល់បិទការលក់</p>
                   </div>
-                  <div className="w-full h-3 rounded-full bg-slate-100 overflow-hidden">
-                    <div className="h-full bg-[#0f172a] rounded-full" style={{ width: '100%' }} />
+                  <div className="space-y-3">
+                    <div>
+                      <div className="flex justify-between text-xs font-medium mb-1">
+                        <span className="text-slate-700">Leads សរុប</span>
+                        <span className="font-bold text-slate-900">{funnel.total.toLocaleString()} (100%)</span>
+                      </div>
+                      <div className="w-full h-3 rounded-full bg-slate-100 overflow-hidden">
+                        <div className="h-full bg-[#0f172a] rounded-full" style={{ width: '100%' }} />
+                      </div>
+                    </div>
+                    <div>
+                      <div className="flex justify-between text-xs font-medium mb-1">
+                        <span className="text-sky-700">បានទាក់ទង (Contacted+)</span>
+                        <span className="font-bold text-sky-700">
+                          {funnel.contacting.toLocaleString()} ({funnel.contactingPct}%)
+                        </span>
+                      </div>
+                      <div className="w-full h-3 rounded-full bg-sky-50 overflow-hidden">
+                        <div className="h-full bg-sky-500 rounded-full" style={{ width: `${funnel.contactingPct}%` }} />
+                      </div>
+                    </div>
+                    <div>
+                      <div className="flex justify-between text-xs font-medium mb-1">
+                        <span className="text-purple-700">ណាត់មើលបន្ទប់ (Viewing+)</span>
+                        <span className="font-bold text-purple-700">
+                          {funnel.viewing.toLocaleString()} ({funnel.viewingPct}%)
+                        </span>
+                      </div>
+                      <div className="w-full h-3 rounded-full bg-purple-50 overflow-hidden">
+                        <div className="h-full bg-purple-500 rounded-full" style={{ width: `${funnel.viewingPct}%` }} />
+                      </div>
+                    </div>
+                    <div>
+                      <div className="flex justify-between text-xs font-medium mb-1">
+                        <span className="text-emerald-700">បិទការលក់ (Closed)</span>
+                        <span className="font-bold text-emerald-700">
+                          {funnel.closed.toLocaleString()} ({funnel.closedPct}%)
+                        </span>
+                      </div>
+                      <div className="w-full h-3 rounded-full bg-emerald-50 overflow-hidden">
+                        <div className="h-full bg-emerald-500 rounded-full" style={{ width: `${funnel.closedPct}%` }} />
+                      </div>
+                    </div>
                   </div>
                 </div>
-                <div>
-                  <div className="flex justify-between text-xs font-medium mb-1">
-                    <span className="text-sky-700">បានទាក់ទង (Contacted+)</span>
-                    <span className="font-bold text-sky-700">
-                      {funnel.contacting.toLocaleString()} ({funnel.contactingPct}%)
-                    </span>
-                  </div>
-                  <div className="w-full h-3 rounded-full bg-sky-50 overflow-hidden">
-                    <div className="h-full bg-sky-500 rounded-full" style={{ width: `${funnel.contactingPct}%` }} />
-                  </div>
-                </div>
-                <div>
-                  <div className="flex justify-between text-xs font-medium mb-1">
-                    <span className="text-purple-700">ណាត់មើលបន្ទប់ (Viewing+)</span>
-                    <span className="font-bold text-purple-700">
-                      {funnel.viewing.toLocaleString()} ({funnel.viewingPct}%)
-                    </span>
-                  </div>
-                  <div className="w-full h-3 rounded-full bg-purple-50 overflow-hidden">
-                    <div className="h-full bg-purple-500 rounded-full" style={{ width: `${funnel.viewingPct}%` }} />
-                  </div>
-                </div>
-                <div>
-                  <div className="flex justify-between text-xs font-medium mb-1">
-                    <span className="text-emerald-700">បិទការលក់ (Closed)</span>
-                    <span className="font-bold text-emerald-700">
-                      {funnel.closed.toLocaleString()} ({funnel.closedPct}%)
-                    </span>
-                  </div>
-                  <div className="w-full h-3 rounded-full bg-emerald-50 overflow-hidden">
-                    <div className="h-full bg-emerald-500 rounded-full" style={{ width: `${funnel.closedPct}%` }} />
-                  </div>
-                </div>
-              </div>
-            </div>
 
-            <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
-              <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
-                <div>
-                  <h2 className="font-bold text-slate-900 text-sm">🏆 Sales Leaderboard &amp; Follow-up ថ្ងៃនេះ</h2>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    ចំណាត់ថ្នាក់លក់ដាច់ និងសកម្មភាព Follow-up ប្រចាំថ្ងៃ
-                  </p>
+                <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
+                  <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+                    <div>
+                      <h2 className="font-bold text-slate-900 text-sm">🏆 Sales Leaderboard &amp; Follow-up ថ្ងៃនេះ</h2>
+                      <p className="text-xs text-slate-500 mt-0.5">
+                        ចំណាត់ថ្នាក់លក់ដាច់ និងសកម្មភាព Follow-up ប្រចាំថ្ងៃ
+                      </p>
+                    </div>
+                    <span className="text-xs font-semibold text-[#9c7954] bg-[#b59472]/10 px-2.5 py-1 rounded-full">
+                      {salesTeam.length} នាក់
+                    </span>
+                  </div>
+                  {loading ? (
+                    <p className="p-8 text-center text-xs text-slate-400">កំពុងទាញទិន្នន័យ...</p>
+                  ) : (
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-xs text-left">
+                        <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
+                          <tr>
+                            <th className="px-4 py-2.5">#</th>
+                            <th className="px-4 py-2.5">ឈ្មោះ Sales</th>
+                            <th className="px-4 py-2.5 text-center">Leads សរុប</th>
+                            <th className="px-4 py-2.5 text-center text-sky-700">Follow-up (ដង)</th>
+                            <th className="px-4 py-2.5 text-center text-emerald-700">ភ្ញៀវ (នាក់)</th>
+                            <th className="px-4 py-2.5 text-center">ណាត់មើល</th>
+                            <th className="px-4 py-2.5 text-center">បិទការលក់</th>
+                            <th className="px-4 py-2.5 text-right">Rate</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {leaderboard.map((m, idx) => (
+                            <tr key={m.id} className="hover:bg-slate-50/70">
+                              <td className="px-4 py-3 font-bold">
+                                {idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : idx + 1}
+                              </td>
+                              <td className="px-4 py-3">
+                                <p className="font-bold text-slate-900">{m.displayName}</p>
+                                <p className="text-[11px] text-slate-400">{m.email}</p>
+                              </td>
+                              <td className="px-4 py-3 text-center font-semibold text-slate-700">
+                                {m.total.toLocaleString()}
+                              </td>
+                              <td className="px-4 py-3 text-center font-bold text-sky-600">
+                                {m.todayActions} ដង
+                              </td>
+                              <td className="px-4 py-3 text-center font-bold text-emerald-600">
+                                {m.todayUniqueLeads} នាក់
+                              </td>
+                              <td className="px-4 py-3 text-center font-semibold text-purple-700">
+                                {m.viewing.toLocaleString()}
+                              </td>
+                              <td className="px-4 py-3 text-center font-bold text-emerald-700">
+                                {m.closed.toLocaleString()}
+                              </td>
+                              <td className="px-4 py-3 text-right">
+                                <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">
+                                  {m.rate}%
+                                </span>
+                              </td>
+                            </tr>
+                          ))}
+                        </tbody>
+                      </table>
+                    </div>
+                  )}
                 </div>
-                <span className="text-xs font-semibold text-[#9c7954] bg-[#b59472]/10 px-2.5 py-1 rounded-full">
-                  {salesTeam.length} នាក់
-                </span>
               </div>
-              {loading ? (
-                <p className="p-8 text-center text-xs text-slate-400">កំពុងទាញទិន្នន័យ...</p>
-              ) : (
-                <div className="overflow-x-auto">
-                  <table className="w-full text-xs text-left">
-                    <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
-                      <tr>
-                        <th className="px-4 py-2.5">#</th>
-                        <th className="px-4 py-2.5">ឈ្មោះ Sales</th>
-                        <th className="px-4 py-2.5 text-center">Leads សរុប</th>
-                        <th className="px-4 py-2.5 text-center text-sky-700">Follow-up (ដង)</th>
-                        <th className="px-4 py-2.5 text-center text-emerald-700">ភ្ញៀវ (នាក់)</th>
-                        <th className="px-4 py-2.5 text-center">ណាត់មើល</th>
-                        <th className="px-4 py-2.5 text-center">បិទការលក់</th>
-                        <th className="px-4 py-2.5 text-right">Rate</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {leaderboard.map((m, idx) => (
-                        <tr key={m.id} className="hover:bg-slate-50/70">
-                          <td className="px-4 py-3 font-bold">
-                            {idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : idx + 1}
-                          </td>
-                          <td className="px-4 py-3">
-                            <p className="font-bold text-slate-900">{m.displayName}</p>
-                            <p className="text-[11px] text-slate-400">{m.email}</p>
-                          </td>
-                          <td className="px-4 py-3 text-center font-semibold text-slate-700">
-                            {m.total.toLocaleString()}
-                          </td>
-                          <td className="px-4 py-3 text-center font-bold text-sky-600">
-                            {m.todayActions} ដង
-                          </td>
-                          <td className="px-4 py-3 text-center font-bold text-emerald-600">
-                            {m.todayUniqueLeads} នាក់
-                          </td>
-                          <td className="px-4 py-3 text-center font-semibold text-purple-700">
-                            {m.viewing.toLocaleString()}
-                          </td>
-                          <td className="px-4 py-3 text-center font-bold text-emerald-700">
-                            {m.closed.toLocaleString()}
-                          </td>
-                          <td className="px-4 py-3 text-right">
-                            <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">
-                              {m.rate}%
-                            </span>
-                          </td>
-                        </tr>
+
+              {/* Bulk Action Bar */}
+              {selectedIds.length > 0 && (
+                <div className="bg-[#0f172a] text-white p-4 rounded-2xl shadow-lg flex flex-wrap items-center justify-between gap-3 border border-[#b59472]/50">
+                  <div className="text-sm font-semibold text-[#f1dcc3]">
+                    ✓ បានជ្រើសរើស {selectedIds.length} Leads
+                  </div>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <select
+                      value={bulkSalesId}
+                      onChange={(e) => setBulkSalesId(e.target.value)}
+                      className="px-3 py-2 text-xs font-medium bg-slate-800 text-white border border-slate-600 rounded-xl"
+                    >
+                      <option value="">-- ជ្រើសរើស Sales ដើម្បីផ្ទេរ --</option>
+                      <option value="__unassigned__">ដកចេញ (Unassigned)</option>
+                      {salesTeam.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.full_name || m.email}
+                        </option>
                       ))}
-                    </tbody>
-                  </table>
+                    </select>
+                    <button
+                      type="button"
+                      disabled={bulkBusy || !bulkSalesId}
+                      onClick={handleBulkAssign}
+                      className="px-4 py-2 text-xs font-semibold bg-[#b59472] text-white rounded-xl hover:bg-[#a1805f] disabled:opacity-50"
+                    >
+                      ផ្ទេរទៅ Sales
+                    </button>
+                    <button
+                      type="button"
+                      disabled={bulkBusy}
+                      onClick={handleBulkDelete}
+                      className="px-3.5 py-2 text-xs font-semibold bg-red-600 text-white rounded-xl hover:bg-red-700 disabled:opacity-50"
+                    >
+                      លុបទាំងអស់ ({selectedIds.length})
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setSelectedIds([])}
+                      className="px-3 py-2 text-xs text-slate-300 hover:text-white"
+                    >
+                      បោះបង់
+                    </button>
+                  </div>
                 </div>
               )}
-            </div>
-          </div>
 
-          {/* Bulk Action Bar */}
-          {selectedIds.length > 0 && (
-            <div className="bg-[#0f172a] text-white p-4 rounded-2xl shadow-lg flex flex-wrap items-center justify-between gap-3 border border-[#b59472]/50">
-              <div className="text-sm font-semibold text-[#f1dcc3]">
-                ✓ បានជ្រើសរើស {selectedIds.length} Leads
+              {/* Leads Management Table */}
+              <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
+                <div className="p-4 border-b border-slate-100 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-6 gap-3">
+                  <input
+                    type="text"
+                    placeholder="ស្វែងរកឈ្មោះ លេខទូរស័ព្ទ គម្រោង ឬប្រភព..."
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    className="px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#b59472]/40"
+                  />
+                  <select
+                    value={projectFilter}
+                    onChange={(e) => setProjectFilter(e.target.value)}
+                    className="px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+                  >
+                    <option value="all">គម្រោងទាំងអស់</option>
+                    {PROJECT_OPTIONS.map((p) => (
+                      <option key={p} value={p}>
+                        {p}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={sourceFilter}
+                    onChange={(e) => setSourceFilter(e.target.value)}
+                    className="px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+                  >
+                    <option value="all">ប្រភពទាំងអស់</option>
+                    {SOURCE_OPTIONS.map((s) => (
+                      <option key={s} value={s}>
+                        {s}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={statusFilter}
+                    onChange={(e) => setStatusFilter(e.target.value)}
+                    className="px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+                  >
+                    <option value="all">ស្ថានភាពទាំងអស់</option>
+                    <option value="not_followed_up">⏳ មិនទាន់ Follow-up</option>
+                    {STATUS_OPTIONS.map((s) => (
+                      <option key={s.value} value={s.value}>
+                        {s.label}
+                      </option>
+                    ))}
+                  </select>
+                  <select
+                    value={assigneeFilter}
+                    onChange={(e) => setAssigneeFilter(e.target.value)}
+                    className="px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+                  >
+                    <option value="all">អ្នកទទួលទាំងអស់</option>
+                    <option value="unassigned">មិនទាន់ចែក (Unassigned)</option>
+                    {salesTeam.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.full_name || m.email}
+                      </option>
+                    ))}
+                  </select>
+                  <div className="flex items-center gap-1.5">
+                    <input
+                      type="date"
+                      value={leadDateFilter}
+                      onChange={(e) => setLeadDateFilter(e.target.value)}
+                      className={`w-full px-3 py-2 text-sm border rounded-xl cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#b59472]/40 ${
+                        leadDateFilter
+                          ? 'bg-[#b59472]/10 border-[#b59472] text-[#8a6a47] font-semibold'
+                          : 'bg-white border-slate-200 text-slate-700'
+                      }`}
+                      title="Filter តាមថ្ងៃ Follow-up"
+                    />
+                    {leadDateFilter && (
+                      <button
+                        type="button"
+                        onClick={() => setLeadDateFilter('')}
+                        className="px-2 py-2 text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl transition flex-shrink-0"
+                        title="សម្អាតថ្ងៃ"
+                      >
+                        ✕
+                      </button>
+                    )}
+                  </div>
+                </div>
+
+                {loading ? (
+                  <p className="p-10 text-center text-sm text-slate-400">កំពុងទាញទិន្នន័យ...</p>
+                ) : filteredLeads.length === 0 ? (
+                  <p className="p-10 text-center text-sm text-slate-400">មិនមានទិន្នន័យ Leads ទេ</p>
+                ) : (
+                  <>
+                    <div className="overflow-x-auto">
+                      <table className="w-full text-sm text-left">
+                        <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 text-xs uppercase tracking-wider">
+                          <tr>
+                            <th className="px-4 py-3 w-10">
+                              <input
+                                type="checkbox"
+                                checked={allPageSelected}
+                                onChange={toggleSelectAll}
+                                className="w-4 h-4 rounded accent-[#b59472] cursor-pointer"
+                              />
+                            </th>
+                            <th className="px-4 py-3">អតិថិជន</th>
+                            <th className="px-4 py-3">គម្រោង</th>
+                            <th className="px-4 py-3">ប្រភព</th>
+                            <th className="px-4 py-3">Follow-up / ប្រវត្តិ Note</th>
+                            <th className="px-4 py-3">ស្ថានភាព</th>
+                            <th className="px-4 py-3">បែងចែកឱ្យ Sales</th>
+                            <th className="px-4 py-3 text-right">សកម្មភាព</th>
+                          </tr>
+                        </thead>
+                        <tbody className="divide-y divide-slate-100">
+                          {paginatedLeads.map((lead) => {
+                            const isChecked = selectedIds.includes(lead.id);
+                            const alert = getFollowUpAlert(lead);
+                            const leadLogs = followUpHistoryByLead.get(lead.id) || [];
+                            const latestNote = leadLogs.find((r) => r.note)?.note;
+                            return (
+                              <tr
+                                key={lead.id}
+                                className={`transition ${
+                                  isChecked ? 'bg-[#b59472]/10' : 'hover:bg-slate-50/70'
+                                }`}
+                              >
+                                <td className="px-4 py-3.5">
+                                  <input
+                                    type="checkbox"
+                                    checked={isChecked}
+                                    onChange={() => toggleSelectOne(lead.id)}
+                                    className="w-4 h-4 rounded accent-[#b59472] cursor-pointer"
+                                  />
+                                </td>
+                                <td className="px-4 py-3.5 whitespace-nowrap">
+                                  <p className="font-bold text-slate-900">{lead.name || 'No Name'}</p>
+                                  <p className="text-xs text-slate-500">{lead.phone || '-'}</p>
+                                  {lead.created_at && (
+                                    <p className="text-[10px] text-slate-400 mt-0.5">
+                                      📅 {formatDate(lead.created_at)}
+                                    </p>
+                                  )}
+                                  {alert && (
+                                    <span
+                                      className={`mt-1 inline-block px-2 py-0.5 text-[10px] font-semibold rounded-full border ${alert.badge}`}
+                                    >
+                                      {alert.label}
+                                    </span>
+                                  )}
+                                </td>
+                                <td className="px-4 py-3.5 text-slate-700 whitespace-nowrap">
+                                  {lead.project || '-'}
+                                </td>
+                                <td className="px-4 py-3.5 whitespace-nowrap">
+                                  <span className="px-2 py-0.5 text-[11px] font-medium rounded-md bg-slate-100 text-slate-700 border border-slate-200">
+                                    {lead.source || 'Other'}
+                                  </span>
+                                </td>
+                                <td className="px-4 py-3.5 min-w-[200px]">
+                                  <div className="flex flex-col gap-1.5">
+                                    <div className="flex items-center gap-1.5">
+                                      <input
+                                        type="date"
+                                        value={lead.follow_up_date ? lead.follow_up_date.split('T')[0] : ''}
+                                        onChange={(e) => handleSetFollowUpDate(lead.id, e.target.value)}
+                                        className="text-xs border border-slate-200 rounded-lg px-2 py-1 bg-white"
+                                      />
+                                      <button
+                                        type="button"
+                                        onClick={() => setHistoryLead(lead)}
+                                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-bold rounded-lg border border-[#b59472]/50 bg-[#b59472]/10 text-[#8a6a47] hover:bg-[#b59472]/20 whitespace-nowrap transition"
+                                        title="ចុចមើលប្រវត្តិ Follow-up & Note"
+                                      >
+                                        🔁 {leadLogs.length} ដង
+                                      </button>
+                                    </div>
+                                    {latestNote && (
+                                      <p
+                                        onClick={() => setHistoryLead(lead)}
+                                        className="text-[11px] text-slate-500 truncate max-w-[220px] cursor-pointer hover:text-slate-800"
+                                        title={latestNote}
+                                      >
+                                        📝 {latestNote}
+                                      </p>
+                                    )}
+                                  </div>
+                                </td>
+                                <td className="px-4 py-3.5 whitespace-nowrap">
+                                  <span
+                                    className={`px-2.5 py-0.5 text-[11px] font-semibold rounded-full border ${
+                                      statusMeta(lead.status).badge
+                                    }`}
+                                  >
+                                    {statusMeta(lead.status).label}
+                                  </span>
+                                </td>
+                                <td className="px-4 py-3.5 whitespace-nowrap">
+                                  <select
+                                    value={lead.assigned_to || ''}
+                                    onChange={(e) => handleAssignLead(lead.id, e.target.value)}
+                                    className={`text-xs font-medium px-2.5 py-1.5 rounded-xl border cursor-pointer ${
+                                      lead.assigned_to
+                                        ? 'bg-white border-slate-200 text-slate-800'
+                                        : 'bg-amber-50 border-amber-300 text-amber-800'
+                                    }`}
+                                  >
+                                    <option value="">-- មិនទាន់ចែក --</option>
+                                    {salesTeam.map((m) => (
+                                      <option key={m.id} value={m.id}>
+                                        {m.full_name || m.email}
+                                      </option>
+                                    ))}
+                                  </select>
+                                </td>
+                                <td className="px-4 py-3.5 text-right whitespace-nowrap">
+                                  <div className="inline-flex items-center gap-1.5">
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditModal(lead)}
+                                      className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 transition"
+                                    >
+                                      កែ
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => handleDeleteLead(lead)}
+                                      className="px-2.5 py-1.5 text-xs font-medium text-red-600 bg-red-50 border border-red-100 rounded-lg hover:bg-red-100 transition"
+                                    >
+                                      លុប
+                                    </button>
+                                  </div>
+                                </td>
+                              </tr>
+                            );
+                          })}
+                        </tbody>
+                      </table>
+                    </div>
+
+                    {/* Pagination Bar */}
+                    <div className="px-4 py-3 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
+                      <span>
+                        បង្ហាញជួរ{' '}
+                        <strong>
+                          {((currentPage - 1) * TABLE_PAGE_SIZE + 1).toLocaleString()} -{' '}
+                          {Math.min(currentPage * TABLE_PAGE_SIZE, filteredLeads.length).toLocaleString()}
+                        </strong>{' '}
+                        នៃ <strong>{filteredLeads.length.toLocaleString()}</strong> Leads
+                      </span>
+                      <div className="flex items-center gap-2">
+                        <button
+                          type="button"
+                          disabled={currentPage === 1}
+                          onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
+                          className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40"
+                        >
+                          ← មុន
+                        </button>
+                        <span className="font-semibold text-slate-700">
+                          ទំព័រ {currentPage} / {totalPages}
+                        </span>
+                        <button
+                          type="button"
+                          disabled={currentPage === totalPages}
+                          onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
+                          className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40"
+                        >
+                          បន្ទាប់ →
+                        </button>
+                      </div>
+                    </div>
+                  </>
+                )}
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <select
-                  value={bulkSalesId}
-                  onChange={(e) => setBulkSalesId(e.target.value)}
-                  className="px-3 py-2 text-xs font-medium bg-slate-800 text-white border border-slate-600 rounded-xl"
-                >
-                  <option value="">-- ជ្រើសរើស Sales ដើម្បីផ្ទេរ --</option>
-                  <option value="__unassigned__">ដកចេញ (Unassigned)</option>
-                  {salesTeam.map((m) => (
-                    <option key={m.id} value={m.id}>
-                      {m.full_name || m.email}
-                    </option>
-                  ))}
-                </select>
-                <button
-                  type="button"
-                  disabled={bulkBusy || !bulkSalesId}
-                  onClick={handleBulkAssign}
-                  className="px-4 py-2 text-xs font-semibold bg-[#b59472] text-white rounded-xl hover:bg-[#a1805f] disabled:opacity-50"
-                >
-                  ផ្ទេរទៅ Sales
-                </button>
-                <button
-                  type="button"
-                  disabled={bulkBusy}
-                  onClick={handleBulkDelete}
-                  className="px-3.5 py-2 text-xs font-semibold bg-red-600 text-white rounded-xl hover:bg-red-700 disabled:opacity-50"
-                >
-                  លុបទាំងអស់ ({selectedIds.length})
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setSelectedIds([])}
-                  className="px-3 py-2 text-xs text-slate-300 hover:text-white"
-                >
-                  បោះបង់
-                </button>
+            </>
+          )}
+
+          {/* ================= TAB 2: FOLLOW-UP LOG TABLE ================= */}
+          {activeTab === 'followups' && (
+            <div className="space-y-4">
+              <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3">
+                <input
+                  type="text"
+                  placeholder="ស្វែងរកឈ្មោះភ្ញៀវ លេខទូរស័ព្ទ ឬ Note..."
+                  value={followUpSearch}
+                  onChange={(e) => setFollowUpSearch(e.target.value)}
+                  className="flex-1 px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#b59472]/40"
+                />
+                <div className="flex flex-wrap items-center gap-2">
+                  <select
+                    value={followUpSalesFilter}
+                    onChange={(e) => setFollowUpSalesFilter(e.target.value)}
+                    className="px-3 py-1.5 text-xs font-semibold border border-slate-200 rounded-xl bg-white"
+                  >
+                    <option value="all">Sales ទាំងអស់</option>
+                    {salesTeam.map((m) => (
+                      <option key={m.id} value={m.id}>
+                        {m.full_name || m.email}
+                      </option>
+                    ))}
+                  </select>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFollowUpDateFilter('today');
+                      setFollowUpSelectedDate('');
+                    }}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-xl border transition ${
+                      followUpDateFilter === 'today'
+                        ? 'bg-[#b59472] text-white border-[#b59472]'
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    ថ្ងៃនេះ
+                  </button>
+
+                  <input
+                    type="date"
+                    value={followUpSelectedDate}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setFollowUpSelectedDate(val);
+                      setFollowUpDateFilter(val ? 'date' : 'today');
+                    }}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-xl border transition cursor-pointer ${
+                      followUpDateFilter === 'date'
+                        ? 'bg-[#b59472] text-white border-[#b59472]'
+                        : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  />
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setFollowUpDateFilter('all');
+                      setFollowUpSelectedDate('');
+                    }}
+                    className={`px-3 py-1.5 text-xs font-semibold rounded-xl border transition ${
+                      followUpDateFilter === 'all'
+                        ? 'bg-[#b59472] text-white border-[#b59472]'
+                        : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
+                    }`}
+                  >
+                    ទាំងអស់
+                  </button>
+                </div>
+              </div>
+
+              <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
+                <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+                  <h2 className="font-bold text-sm text-slate-800">
+                    📋 ប្រវត្តិ Follow-up របស់ផ្នែកលក់ ({filteredFollowUpRows.length.toLocaleString()} ដង)
+                  </h2>
+                </div>
+
+                {filteredFollowUpRows.length === 0 ? (
+                  <p className="p-10 text-center text-sm text-slate-400">
+                    មិនមានសកម្មភាព Follow-up នៅក្នុងចន្លោះពេលនេះទេ
+                  </p>
+                ) : (
+                  <div className="overflow-x-auto">
+                    <table className="w-full text-sm text-left">
+                      <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 text-xs uppercase tracking-wider">
+                        <tr>
+                          <th className="px-4 py-3 whitespace-nowrap">ម៉ោង / កាលបរិច្ឆេទ</th>
+                          <th className="px-4 py-3 whitespace-nowrap">អតិថិជន</th>
+                          <th className="px-4 py-3 whitespace-nowrap">គម្រោង</th>
+                          <th className="px-4 py-3 whitespace-nowrap">សកម្មភាព</th>
+                          <th className="px-4 py-3 min-w-[220px]">ចំណាំ (Note)</th>
+                          <th className="px-4 py-3 whitespace-nowrap">Sales</th>
+                          <th className="px-4 py-3 text-right whitespace-nowrap">សកម្មភាព</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {filteredFollowUpRows.map((log, i) => {
+                          const lead = log.lead_id ? leadMap.get(log.lead_id) : undefined;
+                          const tel = formatPhoneLink(lead?.phone);
+                          const cleanNote = (log.note || '-').replace(/^.*ចំណាំ:\s*/, '');
+                          return (
+                            <tr key={`${log.lead_id}-${log.created_at}-${i}`} className="hover:bg-slate-50/70">
+                              <td className="px-4 py-3 whitespace-nowrap text-xs text-slate-500">
+                                {formatLogDateTime(log.created_at)}
+                              </td>
+                              <td className="px-4 py-3 whitespace-nowrap">
+                                <p className="font-bold text-slate-900">{lead?.name || 'No Name'}</p>
+                                <p className="text-xs text-slate-500">{lead?.phone || '-'}</p>
+                              </td>
+                              <td className="px-4 py-3 whitespace-nowrap text-slate-700">
+                                {lead?.project || '-'}
+                              </td>
+                              <td className="px-4 py-3 whitespace-nowrap">
+                                <span className="inline-block px-2.5 py-1 text-[11px] font-semibold rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+                                  {formatActionLabel(log.action_type)}
+                                </span>
+                              </td>
+                              <td className="px-4 py-3 text-xs text-slate-700 whitespace-pre-wrap leading-relaxed">
+                                {cleanNote}
+                              </td>
+                              <td className="px-4 py-3 whitespace-nowrap text-xs font-medium text-slate-700">
+                                {getRepName(log.sales_id)}
+                              </td>
+                              <td className="px-4 py-3 text-right whitespace-nowrap">
+                                <div className="inline-flex items-center gap-1.5">
+                                  {tel && (
+                                    <a
+                                      href={`tel:${tel}`}
+                                      className="px-2.5 py-1 text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg hover:bg-emerald-100"
+                                    >
+                                      Call
+                                    </a>
+                                  )}
+                                  {lead && (
+                                    <button
+                                      type="button"
+                                      onClick={() => openEditModal(lead)}
+                                      className="px-2.5 py-1 text-xs font-medium bg-slate-50 text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-100"
+                                    >
+                                      កែ
+                                    </button>
+                                  )}
+                                </div>
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                )}
               </div>
             </div>
           )}
 
-          {/* Leads Management Table */}
-          <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
-            <div className="p-4 border-b border-slate-100 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-5 gap-3">
-              <input
-                type="text"
-                placeholder="ស្វែងរកឈ្មោះ លេខទូរស័ព្ទ គម្រោង ឬប្រភព..."
-                value={searchQuery}
-                onChange={(e) => setSearchQuery(e.target.value)}
-                className="px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#b59472]/40"
-              />
-              <select
-                value={projectFilter}
-                onChange={(e) => setProjectFilter(e.target.value)}
-                className="px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
-              >
-                <option value="all">គម្រោងទាំងអស់</option>
-                {PROJECT_OPTIONS.map((p) => (
-                  <option key={p} value={p}>
-                    {p}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={sourceFilter}
-                onChange={(e) => setSourceFilter(e.target.value)}
-                className="px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
-              >
-                <option value="all">ប្រភពទាំងអស់ (Source)</option>
-                {SOURCE_OPTIONS.map((s) => (
-                  <option key={s} value={s}>
-                    {s}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={statusFilter}
-                onChange={(e) => setStatusFilter(e.target.value)}
-                className="px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
-              >
-                <option value="all">ស្ថានភាពទាំងអស់</option>
-                {STATUS_OPTIONS.map((s) => (
-                  <option key={s.value} value={s.value}>
-                    {s.label}
-                  </option>
-                ))}
-              </select>
-              <select
-                value={assigneeFilter}
-                onChange={(e) => setAssigneeFilter(e.target.value)}
-                className="px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
-              >
-                <option value="all">អ្នកទទួលទាំងអស់</option>
-                <option value="unassigned">មិនទាន់ចែក (Unassigned)</option>
-                {salesTeam.map((m) => (
-                  <option key={m.id} value={m.id}>
-                    {m.full_name || m.email}
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            {loading ? (
-              <p className="p-10 text-center text-sm text-slate-400">កំពុងទាញទិន្នន័យ...</p>
-            ) : filteredLeads.length === 0 ? (
-              <p className="p-10 text-center text-sm text-slate-400">មិនមានទិន្នន័យ Leads ទេ</p>
-            ) : (
-              <>
-                <div className="overflow-x-auto">
-                  <table className="w-full text-sm text-left">
-                    <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 text-xs uppercase tracking-wider">
-                      <tr>
-                        <th className="px-4 py-3 w-10">
-                          <input
-                            type="checkbox"
-                            checked={allPageSelected}
-                            onChange={toggleSelectAll}
-                            className="w-4 h-4 rounded accent-[#b59472] cursor-pointer"
-                          />
-                        </th>
-                        <th className="px-4 py-3">អតិថិជន</th>
-                        <th className="px-4 py-3">គម្រោង</th>
-                        <th className="px-4 py-3">ប្រភព (Source)</th>
-                        <th className="px-4 py-3">ថ្ងៃចូល (Created)</th>
-                        <th className="px-4 py-3">Follow-up ភ្ញៀវ</th>
-                        <th className="px-4 py-3">ស្ថានភាព</th>
-                        <th className="px-4 py-3">បែងចែកឱ្យ Sales</th>
-                        <th className="px-4 py-3 text-right">សកម្មភាព</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100">
-                      {paginatedLeads.map((lead) => {
-                        const isChecked = selectedIds.includes(lead.id);
-                        return (
-                          <tr
-                            key={lead.id}
-                            className={`transition ${
-                              isChecked ? 'bg-[#b59472]/10' : 'hover:bg-slate-50/70'
-                            }`}
-                          >
-                            <td className="px-4 py-3.5">
-                              <input
-                                type="checkbox"
-                                checked={isChecked}
-                                onChange={() => toggleSelectOne(lead.id)}
-                                className="w-4 h-4 rounded accent-[#b59472] cursor-pointer"
-                              />
-                            </td>
-                            <td className="px-4 py-3.5 whitespace-nowrap">
-                              <p className="font-bold text-slate-900">{lead.name || 'No Name'}</p>
-                              <p className="text-xs text-slate-500">{lead.phone || '-'}</p>
-                            </td>
-                            <td className="px-4 py-3.5 text-slate-700 whitespace-nowrap">
-                              {lead.project || '-'}
-                            </td>
-                            <td className="px-4 py-3.5 whitespace-nowrap">
-                              <span className="px-2 py-0.5 text-[11px] font-medium rounded-md bg-slate-100 text-slate-700 border border-slate-200">
-                                {lead.source || 'Other'}
-                              </span>
-                            </td>
-                            <td className="px-4 py-3.5 text-xs text-slate-500 whitespace-nowrap">
-                              {formatDate(lead.created_at)}
-                            </td>
-                            <td className="px-4 py-3.5 whitespace-nowrap">
-                              <input
-                                type="date"
-                                value={lead.follow_up_date ? lead.follow_up_date.split('T')[0] : ''}
-                                onChange={(e) => handleSetFollowUpDate(lead.id, e.target.value)}
-                                className="text-xs border border-slate-200 rounded-lg px-2 py-1 bg-white"
-                              />
-                            </td>
-                            <td className="px-4 py-3.5 whitespace-nowrap">
-                              <span
-                                className={`px-2.5 py-0.5 text-[11px] font-semibold rounded-full border ${
-                                  statusMeta(lead.status).badge
-                                }`}
-                              >
-                                {statusMeta(lead.status).label}
-                              </span>
-                            </td>
-                            <td className="px-4 py-3.5 whitespace-nowrap">
-                              <select
-                                value={lead.assigned_to || ''}
-                                onChange={(e) => handleAssignLead(lead.id, e.target.value)}
-                                className={`text-xs font-medium px-2.5 py-1.5 rounded-xl border cursor-pointer ${
-                                  lead.assigned_to
-                                    ? 'bg-white border-slate-200 text-slate-800'
-                                    : 'bg-amber-50 border-amber-300 text-amber-800'
-                                }`}
-                              >
-                                <option value="">-- មិនទាន់ចែក --</option>
-                                {salesTeam.map((m) => (
-                                  <option key={m.id} value={m.id}>
-                                    {m.full_name || m.email}
-                                  </option>
-                                ))}
-                              </select>
-                            </td>
-                            <td className="px-4 py-3.5 text-right whitespace-nowrap">
-                              <div className="inline-flex items-center gap-1.5">
-                                <button
-                                  type="button"
-                                  onClick={() => openEditModal(lead)}
-                                  className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 transition"
-                                >
-                                  កែ
-                                </button>
-                                <button
-                                  type="button"
-                                  onClick={() => handleDeleteLead(lead)}
-                                  className="px-2.5 py-1.5 text-xs font-medium text-red-600 bg-red-50 border border-red-100 rounded-lg hover:bg-red-100 transition"
-                                >
-                                  លុប
-                                </button>
-                              </div>
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-
-                {/* Pagination Bar */}
-                <div className="px-4 py-3 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
-                  <span>
-                    បង្ហាញជួរ{' '}
-                    <strong>
-                      {((currentPage - 1) * TABLE_PAGE_SIZE + 1).toLocaleString()} -{' '}
-                      {Math.min(currentPage * TABLE_PAGE_SIZE, filteredLeads.length).toLocaleString()}
-                    </strong>{' '}
-                    នៃ <strong>{filteredLeads.length.toLocaleString()}</strong> Leads
-                  </span>
-                  <div className="flex items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={currentPage === 1}
-                      onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                      className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40"
-                    >
-                      ← មុន
-                    </button>
-                    <span className="font-semibold text-slate-700">
-                      ទំព័រ {currentPage} / {totalPages}
-                    </span>
-                    <button
-                      type="button"
-                      disabled={currentPage === totalPages}
-                      onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                      className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40"
-                    >
-                      បន្ទាប់ →
-                    </button>
-                  </div>
-                </div>
-              </>
-            )}
-          </div>
-
           <p className="text-center text-xs text-slate-400 pt-2">© 2026 L Tower</p>
         </div>
       </main>
+
+      {/* Follow-up History & Notes Modal */}
+      {historyLead && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-4">
+          <div className="w-full max-w-lg bg-white rounded-2xl shadow-2xl border border-slate-100 p-6 max-h-[85vh] flex flex-col">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3 mb-4">
+              <div>
+                <h3 className="text-base font-bold text-slate-900">
+                  📝 Story &amp; Note របស់ភ្ញៀវ
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  👤 <strong>{historyLead.name || 'No Name'}</strong>{' '}
+                  {historyLead.phone ? `• ${historyLead.phone}` : ''} • 🔁 Follow-up{' '}
+                  <strong className="text-[#9c7954]">{allLeadLogs.length} ដង</strong>
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setHistoryLead(null)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+              >
+                ✕
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
+              {activeNoteStories.length === 0 ? (
+                <div className="py-10 text-center text-sm text-slate-400">
+                  មិនទាន់មាន Note ដែល Sales បានកត់ត្រាសម្រាប់ភ្ញៀវនេះទេ
+                </div>
+              ) : (
+                activeNoteStories.map((log, i) => (
+                  <div
+                    key={`${log.lead_id}-${log.created_at}-${i}`}
+                    className="p-3.5 rounded-xl bg-slate-50 border border-slate-200/80 space-y-1.5"
+                  >
+                    <p className="text-sm text-slate-800 whitespace-pre-wrap leading-relaxed">
+                      {(log.note || '').replace(/^.*ចំណាំ:\s*/, '')}
+                    </p>
+                    <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400 pt-1">
+                      <span>{formatLogDateTime(log.created_at)}</span>
+                      {log.sales_id && <span>Sales: {getRepName(log.sales_id)}</span>}
+                    </div>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Add / Edit Lead Modal */}
       {showModal && (
@@ -1506,6 +2092,12 @@ export default function AdminDashboardPage() {
               {editingLead ? 'កែប្រែព័ត៌មានអតិថិជន' : 'បន្ថែមអតិថិជនថ្មី'}
             </h3>
             <form onSubmit={handleSaveLead} className="space-y-3">
+              {!editingLead && formCreatedDatePreview && (
+                <div className="px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex items-center justify-between">
+                  <span>📅 ថ្ងៃបង្កើតភ្ញៀវថ្មី</span>
+                  <strong className="text-slate-900">{formatDateOnly(formCreatedDatePreview)}</strong>
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-medium text-slate-600 mb-1">ឈ្មោះអតិថិជន *</label>
                 <input
@@ -1588,15 +2180,17 @@ export default function AdminDashboardPage() {
                   </select>
                 </div>
               </div>
-              <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">ថ្ងៃ Follow-up ភ្ញៀវ</label>
-                <input
-                  type="date"
-                  value={formFollowUpDate}
-                  onChange={(e) => setFormFollowUpDate(e.target.value)}
-                  className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl"
-                />
-              </div>
+              {editingLead && (
+                <div>
+                  <label className="block text-xs font-medium text-slate-600 mb-1">ថ្ងៃ Follow-up ភ្ញៀវ</label>
+                  <input
+                    type="date"
+                    value={formFollowUpDate}
+                    onChange={(e) => setFormFollowUpDate(e.target.value)}
+                    className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl"
+                  />
+                </div>
+              )}
               <div>
                 <label className="block text-xs font-medium text-slate-600 mb-1">កំណត់ចំណាំ</label>
                 <textarea
