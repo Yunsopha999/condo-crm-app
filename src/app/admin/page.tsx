@@ -45,11 +45,11 @@ const SOURCE_OPTIONS = ['Telegram', 'Facebook Page', 'TikTok', 'Walk-in', 'Refer
 const TABLE_PAGE_SIZE = 50;
 
 const STATUS_OPTIONS = [
-  { value: 'new', label: 'ថ្មី (New)', badge: 'bg-amber-50 text-amber-700 border-amber-200' },
-  { value: 'contacting', label: 'កំពុងទំនាក់ទំនង', badge: 'bg-sky-50 text-sky-700 border-sky-200' },
-  { value: 'viewing', label: 'ណាត់មើលបន្ទប់', badge: 'bg-purple-50 text-purple-700 border-purple-200' },
-  { value: 'closed', label: 'បិទការលក់', badge: 'bg-emerald-50 text-emerald-700 border-emerald-200' },
-  { value: 'lost', label: 'បាត់បង់', badge: 'bg-slate-100 text-slate-600 border-slate-200' },
+  { value: 'new', label: 'ថ្មី (New)', badge: 'bg-amber-50 text-amber-700 border-amber-200/80' },
+  { value: 'contacting', label: 'កំពុងទំនាក់ទំនង', badge: 'bg-sky-50 text-sky-700 border-sky-200/80' },
+  { value: 'viewing', label: 'ណាត់មើលបន្ទប់', badge: 'bg-purple-50 text-purple-700 border-purple-200/80' },
+  { value: 'closed', label: 'បិទការលក់', badge: 'bg-emerald-50 text-emerald-700 border-emerald-200/80' },
+  { value: 'lost', label: 'បាត់បង់', badge: 'bg-slate-100 text-slate-600 border-slate-200/80' },
 ];
 
 const getInitials = (name?: string | null, email?: string | null) => {
@@ -330,6 +330,23 @@ export default function AdminDashboardPage() {
   // Follow-up History Modal
   const [historyLead, setHistoryLead] = useState<Lead | null>(null);
 
+  const hasActiveLeadFilters =
+    searchQuery.trim() !== '' ||
+    projectFilter !== 'all' ||
+    sourceFilter !== 'all' ||
+    statusFilter !== 'all' ||
+    assigneeFilter !== 'all' ||
+    leadDateFilter !== '';
+
+  const resetLeadFilters = () => {
+    setSearchQuery('');
+    setProjectFilter('all');
+    setSourceFilter('all');
+    setStatusFilter('all');
+    setAssigneeFilter('all');
+    setLeadDateFilter('');
+  };
+
   const flashNotice = (msg: string) => {
     setNoticeMsg(msg);
     setTimeout(() => setNoticeMsg(null), 5000);
@@ -341,7 +358,6 @@ export default function AdminDashboardPage() {
     return rep?.full_name || rep?.email?.split('@')[0] || 'Sales';
   };
 
-  // កែសម្រួល៖ ប្រើ async/await និងបង្ហាញ Error ប្រសិនបើ Telegram Bot ផ្ញើមិនចេញ
   const sendTelegram = async (message: string, salesName?: string | null) => {
     try {
       const threadId = getSalesThreadId(salesName);
@@ -362,7 +378,6 @@ export default function AdminDashboardPage() {
     }
   };
 
-  // កត់ត្រាប្រវត្តិ Follow-up ចូល Supabase + ទាញស្ថិតិ uniqueLeads & totalActions ពិតភ្លាមៗ
   const logFollowUpActivity = async (
     leadId: string,
     salesId: string,
@@ -390,7 +405,6 @@ export default function AdminDashboardPage() {
     };
     setAllFollowUpLogs((prev) => [newLog, ...prev]);
 
-    // ទាញតួលេខ totalActions និង uniqueLeads ពិតពី Supabase ភ្លាមៗ
     fetchTodayFollowUpStats().then(setTodayStats).catch(() => {});
   };
 
@@ -440,7 +454,6 @@ export default function AdminDashboardPage() {
           'Admin'
       );
 
-      // ទាញទិន្នន័យទាំងអស់ព្រមគ្នា
       const [leadsData, profilesRes, statsData, unitsRes] = await Promise.all([
         fetchLeadsFast(),
         supabase
@@ -496,7 +509,6 @@ export default function AdminDashboardPage() {
     return { totalActions, totalUniqueLeads };
   }, [todayStats]);
 
-  // ប្រវត្តិ Follow-up តាម Lead ម្នាក់ៗ
   const followUpHistoryByLead = useMemo(() => {
     const map = new Map<string, FollowUpLogRow[]>();
     allFollowUpLogs.forEach((row) => {
@@ -561,7 +573,6 @@ export default function AdminDashboardPage() {
       .sort((a, b) => b.closed - a.closed || b.rate - a.rate || b.total - a.total);
   }, [salesTeam, leads, todayStats]);
 
-  // Filtered Leads (រួមទាំង «មិនទាន់ Follow-up» និង «ថ្ងៃ Follow-up»)
   const filteredLeads = useMemo(() => {
     return leads.filter((l) => {
       const q = searchQuery.toLowerCase().trim();
@@ -613,7 +624,6 @@ export default function AdminDashboardPage() {
     return filteredLeads.slice(start, start + TABLE_PAGE_SIZE);
   }, [filteredLeads, currentPage]);
 
-  // ទិន្នន័យសម្រាប់តារាង Follow-up ដាច់ដោយឡែក
   const filteredFollowUpRows = useMemo(() => {
     const q = followUpSearch.toLowerCase().trim();
     return allFollowUpLogs.filter((log) => {
@@ -697,7 +707,6 @@ export default function AdminDashboardPage() {
     }
   };
 
-  // Save Lead (Add / Edit) + Log Follow-up + Telegram Notify
   const handleSaveLead = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!formName.trim()) return;
@@ -788,7 +797,6 @@ export default function AdminDashboardPage() {
     }
   };
 
-  // Set Follow-up Date inline on table (Fixed timezone + logs + Telegram)
   const handleSetFollowUpDate = async (leadId: string, dateValue: string) => {
     const isoDate = dateValue ? `${dateValue}T12:00:00.000Z` : null;
     const nowIso = new Date().toISOString();
@@ -1337,12 +1345,14 @@ export default function AdminDashboardPage() {
       <main className="flex-1 p-4 md:p-7 overflow-x-hidden">
         <div className="max-w-7xl mx-auto space-y-5">
           {/* Header */}
-          <div className="flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4 bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm">
+          <div className="bg-white p-5 sm:p-6 rounded-2xl border border-slate-200/80 shadow-sm flex flex-col xl:flex-row xl:items-center xl:justify-between gap-4">
             <div className="min-w-0">
-              <h1 className="text-xl sm:text-2xl font-bold text-slate-900 flex items-center gap-2">
-                <span className="truncate">Admin Dashboard &amp; Leads Control</span>
+              <div className="flex items-center gap-2.5 flex-wrap">
+                <h1 className="text-xl sm:text-2xl font-bold text-slate-900 tracking-tight">
+                  Admin Dashboard &amp; Leads Control
+                </h1>
                 <span
-                  title="Verified Account"
+                  title="Verified Admin Account"
                   className="inline-flex items-center justify-center w-6 h-6 rounded-full bg-sky-500 text-white shadow-sm flex-shrink-0"
                 >
                   <svg
@@ -1358,9 +1368,9 @@ export default function AdminDashboardPage() {
                     <path d="M20 6 9 17l-5-5" />
                   </svg>
                 </span>
-              </h1>
-              <p className="text-xs text-slate-500 mt-0.5">
-                Import/Export CSV (Auto-Assign តាម Email), Bulk Assign, Lead Source &amp; Sales Leaderboard ({salesTeam.length} នាក់)
+              </div>
+              <p className="text-xs sm:text-sm text-slate-500 mt-1">
+                Import/Export CSV (Auto-Assign តាម Email), Bulk Assign, និងតាមដានក្រុម Sales ({salesTeam.length} នាក់)
               </p>
             </div>
 
@@ -1376,31 +1386,31 @@ export default function AdminDashboardPage() {
                 type="button"
                 disabled={importing}
                 onClick={() => fileInputRef.current?.click()}
-                className="px-3.5 py-2 text-xs font-semibold bg-slate-50 border border-slate-200 text-slate-700 rounded-xl hover:bg-slate-100 transition disabled:opacity-60"
+                className="px-3.5 py-2 text-xs font-semibold bg-white border border-slate-200 text-slate-700 rounded-xl hover:bg-slate-50 hover:border-slate-300 transition disabled:opacity-60"
               >
                 {importing ? 'កំពុង Import...' : '↑ Import CSV'}
               </button>
               <button
                 type="button"
                 onClick={handleExportCSV}
-                className="px-3.5 py-2 text-xs font-semibold bg-slate-50 border border-slate-200 text-slate-700 rounded-xl hover:bg-slate-100 transition"
+                className="px-3.5 py-2 text-xs font-semibold bg-white border border-slate-200 text-slate-700 rounded-xl hover:bg-slate-50 hover:border-slate-300 transition"
               >
                 ↓ Export CSV
               </button>
               <button
                 type="button"
-                disabled={assigning || funnel.unassigned === 0}
-                onClick={handleAutoAssign}
-                className="px-4 py-2 text-xs font-semibold bg-[#0f172a] text-[#f1dcc3] rounded-xl hover:bg-slate-800 transition disabled:opacity-50"
+                onClick={loadData}
+                className="px-3.5 py-2 text-xs font-semibold bg-white border border-slate-200 text-slate-700 rounded-xl hover:bg-slate-50 hover:border-slate-300 transition"
               >
-                {assigning ? 'កំពុងបែងចែក...' : `⚡ Auto-Assign (${funnel.unassigned})`}
+                ↻ ផ្ទុកឡើងវិញ
               </button>
               <button
                 type="button"
-                onClick={loadData}
-                className="px-3.5 py-2 text-xs font-medium bg-slate-50 border border-slate-200 rounded-xl hover:bg-slate-100 transition"
+                disabled={assigning || funnel.unassigned === 0}
+                onClick={handleAutoAssign}
+                className="px-4 py-2 text-xs font-semibold bg-[#0f172a] text-[#f1dcc3] rounded-xl hover:bg-slate-800 transition disabled:opacity-50 shadow-sm"
               >
-                ↻ ផ្ទុកឡើងវិញ
+                {assigning ? 'កំពុងបែងចែក...' : `⚡ Auto-Assign (${funnel.unassigned})`}
               </button>
               <button
                 type="button"
@@ -1413,43 +1423,56 @@ export default function AdminDashboardPage() {
           </div>
 
           {noticeMsg && (
-            <div className="p-3 bg-emerald-50 border border-emerald-200 text-emerald-700 rounded-2xl text-sm font-medium">
+            <div className="p-3.5 bg-emerald-50 border border-emerald-200 text-emerald-800 rounded-2xl text-sm font-medium shadow-sm">
               {noticeMsg}
             </div>
           )}
 
           {errorMsg && (
-            <div className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-2xl text-sm">
+            <div className="p-4 bg-red-50 border border-red-200 text-red-700 rounded-2xl text-sm shadow-sm">
               <strong>⚠️ ព័ត៌មានបច្ចេកទេស៖</strong> {errorMsg}
             </div>
           )}
 
           {/* Top KPI Summary */}
-          <div className="grid grid-cols-2 md:grid-cols-6 gap-3">
-            <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm">
-              <p className="text-[11px] text-slate-500">Leads សរុប</p>
-              <p className="text-2xl font-bold text-slate-900 mt-1">{funnel.total.toLocaleString()}</p>
+          <div className="grid grid-cols-2 md:grid-cols-3 xl:grid-cols-6 gap-3.5">
+            <div className="bg-white p-4 rounded-2xl border border-slate-200/80 border-l-4 border-l-slate-800 shadow-sm">
+              <p className="text-[11px] font-semibold text-slate-500">Leads សរុប</p>
+              <p className="text-2xl font-bold text-slate-900 mt-1 tabular-nums">
+                {funnel.total.toLocaleString()}
+              </p>
             </div>
-            <div className="bg-white p-4 rounded-2xl border border-amber-200/80 shadow-sm">
-              <p className="text-[11px] text-amber-700">មិនទាន់ចែក (Unassigned)</p>
-              <p className="text-2xl font-bold text-amber-600 mt-1">{funnel.unassigned.toLocaleString()}</p>
+            <div className="bg-white p-4 rounded-2xl border border-amber-200/80 border-l-4 border-l-amber-500 shadow-sm">
+              <p className="text-[11px] font-semibold text-amber-700">មិនទាន់ចែក (Unassigned)</p>
+              <p className="text-2xl font-bold text-amber-600 mt-1 tabular-nums">
+                {funnel.unassigned.toLocaleString()}
+              </p>
             </div>
-            <div className="bg-white p-4 rounded-2xl border border-purple-200/80 shadow-sm">
-              <p className="text-[11px] text-purple-700">ណាត់មើលបន្ទប់</p>
-              <p className="text-2xl font-bold text-purple-600 mt-1">{funnel.viewing.toLocaleString()}</p>
+            <div className="bg-white p-4 rounded-2xl border border-purple-200/80 border-l-4 border-l-purple-500 shadow-sm">
+              <p className="text-[11px] font-semibold text-purple-700">ណាត់មើលបន្ទប់</p>
+              <p className="text-2xl font-bold text-purple-600 mt-1 tabular-nums">
+                {funnel.viewing.toLocaleString()}
+              </p>
             </div>
-            <div className="bg-white p-4 rounded-2xl border border-emerald-200/80 shadow-sm">
-              <p className="text-[11px] text-emerald-700">បិទការលក់បាន</p>
-              <p className="text-2xl font-bold text-emerald-600 mt-1">{funnel.closed.toLocaleString()}</p>
+            <div className="bg-white p-4 rounded-2xl border border-emerald-200/80 border-l-4 border-l-emerald-500 shadow-sm">
+              <p className="text-[11px] font-semibold text-emerald-700">បិទការលក់បាន</p>
+              <p className="text-2xl font-bold text-emerald-600 mt-1 tabular-nums">
+                {funnel.closed.toLocaleString()}
+              </p>
             </div>
-            <div className="bg-white p-4 rounded-2xl border border-[#b59472]/50 shadow-sm">
-              <p className="text-[11px] text-[#9c7954]">Conversion Rate</p>
-              <p className="text-2xl font-bold text-[#9c7954] mt-1">{funnel.closedPct}%</p>
+            <div className="bg-white p-4 rounded-2xl border border-[#b59472]/50 border-l-4 border-l-[#b59472] shadow-sm">
+              <p className="text-[11px] font-semibold text-[#9c7954]">Conversion Rate</p>
+              <p className="text-2xl font-bold text-[#9c7954] mt-1 tabular-nums">
+                {funnel.closedPct}%
+              </p>
             </div>
-            <div className="bg-white p-4 rounded-2xl border border-sky-200/80 shadow-sm">
-              <p className="text-[11px] text-sky-700 font-semibold">Follow-up ថ្ងៃនេះ</p>
-              <p className="text-xl font-bold text-sky-700 mt-1">{teamTodaySummary.totalActions} ដង</p>
-              <p className="text-[11px] text-emerald-700 font-medium">
+            <div className="bg-white p-4 rounded-2xl border border-sky-200/80 border-l-4 border-l-sky-500 shadow-sm">
+              <p className="text-[11px] font-semibold text-sky-700">Follow-up ថ្ងៃនេះ</p>
+              <p className="text-2xl font-bold text-sky-700 mt-1 tabular-nums">
+                {teamTodaySummary.totalActions}{' '}
+                <span className="text-xs font-medium text-sky-600">ដង</span>
+              </p>
+              <p className="text-[11px] text-emerald-700 font-semibold mt-0.5 tabular-nums">
                 ភ្ញៀវ {teamTodaySummary.totalUniqueLeads} នាក់
               </p>
             </div>
@@ -1459,113 +1482,126 @@ export default function AdminDashboardPage() {
             <>
               {/* Conversion Funnel & Sales Leaderboard */}
               <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-                <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-5 space-y-4">
+                <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm p-5 space-y-5">
                   <div>
                     <h2 className="font-bold text-slate-900 text-sm">📈 Conversion Funnel</h2>
                     <p className="text-xs text-slate-500 mt-0.5">លំហូរពី Lead ថ្មី រហូតដល់បិទការលក់</p>
                   </div>
-                  <div className="space-y-3">
+                  <div className="space-y-4">
                     <div>
-                      <div className="flex justify-between text-xs font-medium mb-1">
+                      <div className="flex justify-between text-xs font-medium mb-1.5">
                         <span className="text-slate-700">Leads សរុប</span>
-                        <span className="font-bold text-slate-900">{funnel.total.toLocaleString()} (100%)</span>
+                        <span className="font-bold text-slate-900 tabular-nums">
+                          {funnel.total.toLocaleString()} (100%)
+                        </span>
                       </div>
-                      <div className="w-full h-3 rounded-full bg-slate-100 overflow-hidden">
-                        <div className="h-full bg-[#0f172a] rounded-full" style={{ width: '100%' }} />
+                      <div className="w-full h-2.5 rounded-full bg-slate-100 overflow-hidden">
+                        <div className="h-full bg-[#0f172a] rounded-full transition-all" style={{ width: '100%' }} />
                       </div>
                     </div>
                     <div>
-                      <div className="flex justify-between text-xs font-medium mb-1">
+                      <div className="flex justify-between text-xs font-medium mb-1.5">
                         <span className="text-sky-700">បានទាក់ទង (Contacted+)</span>
-                        <span className="font-bold text-sky-700">
+                        <span className="font-bold text-sky-700 tabular-nums">
                           {funnel.contacting.toLocaleString()} ({funnel.contactingPct}%)
                         </span>
                       </div>
-                      <div className="w-full h-3 rounded-full bg-sky-50 overflow-hidden">
-                        <div className="h-full bg-sky-500 rounded-full" style={{ width: `${funnel.contactingPct}%` }} />
+                      <div className="w-full h-2.5 rounded-full bg-sky-50 overflow-hidden">
+                        <div
+                          className="h-full bg-sky-500 rounded-full transition-all"
+                          style={{ width: `${funnel.contactingPct}%` }}
+                        />
                       </div>
                     </div>
                     <div>
-                      <div className="flex justify-between text-xs font-medium mb-1">
+                      <div className="flex justify-between text-xs font-medium mb-1.5">
                         <span className="text-purple-700">ណាត់មើលបន្ទប់ (Viewing+)</span>
-                        <span className="font-bold text-purple-700">
+                        <span className="font-bold text-purple-700 tabular-nums">
                           {funnel.viewing.toLocaleString()} ({funnel.viewingPct}%)
                         </span>
                       </div>
-                      <div className="w-full h-3 rounded-full bg-purple-50 overflow-hidden">
-                        <div className="h-full bg-purple-500 rounded-full" style={{ width: `${funnel.viewingPct}%` }} />
+                      <div className="w-full h-2.5 rounded-full bg-purple-50 overflow-hidden">
+                        <div
+                          className="h-full bg-purple-500 rounded-full transition-all"
+                          style={{ width: `${funnel.viewingPct}%` }}
+                        />
                       </div>
                     </div>
                     <div>
-                      <div className="flex justify-between text-xs font-medium mb-1">
+                      <div className="flex justify-between text-xs font-medium mb-1.5">
                         <span className="text-emerald-700">បិទការលក់ (Closed)</span>
-                        <span className="font-bold text-emerald-700">
+                        <span className="font-bold text-emerald-700 tabular-nums">
                           {funnel.closed.toLocaleString()} ({funnel.closedPct}%)
                         </span>
                       </div>
-                      <div className="w-full h-3 rounded-full bg-emerald-50 overflow-hidden">
-                        <div className="h-full bg-emerald-500 rounded-full" style={{ width: `${funnel.closedPct}%` }} />
+                      <div className="w-full h-2.5 rounded-full bg-emerald-50 overflow-hidden">
+                        <div
+                          className="h-full bg-emerald-500 rounded-full transition-all"
+                          style={{ width: `${funnel.closedPct}%` }}
+                        />
                       </div>
                     </div>
                   </div>
                 </div>
 
-                <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
-                  <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between">
+                <div className="lg:col-span-2 bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden flex flex-col">
+                  <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between gap-2">
                     <div>
-                      <h2 className="font-bold text-slate-900 text-sm">🏆 Sales Leaderboard &amp; Follow-up ថ្ងៃនេះ</h2>
+                      <h2 className="font-bold text-slate-900 text-sm">
+                        🏆 Sales Leaderboard &amp; Follow-up ថ្ងៃនេះ
+                      </h2>
                       <p className="text-xs text-slate-500 mt-0.5">
                         ចំណាត់ថ្នាក់លក់ដាច់ និងសកម្មភាព Follow-up ប្រចាំថ្ងៃ
                       </p>
                     </div>
-                    <span className="text-xs font-semibold text-[#9c7954] bg-[#b59472]/10 px-2.5 py-1 rounded-full">
+                    <span className="text-xs font-semibold text-[#8a6a47] bg-[#b59472]/15 px-3 py-1 rounded-full">
                       {salesTeam.length} នាក់
                     </span>
                   </div>
                   {loading ? (
                     <p className="p-8 text-center text-xs text-slate-400">កំពុងទាញទិន្នន័យ...</p>
                   ) : (
-                    <div className="overflow-x-auto">
+                    <div className="overflow-x-auto flex-1">
                       <table className="w-full text-xs text-left">
-                        <thead className="bg-slate-50 text-slate-500 border-b border-slate-200">
+                        <thead className="bg-slate-50/80 text-slate-500 border-b border-slate-200">
                           <tr>
-                            <th className="px-4 py-2.5">#</th>
-                            <th className="px-4 py-2.5">ឈ្មោះ Sales</th>
-                            <th className="px-4 py-2.5 text-center">Leads សរុប</th>
-                            <th className="px-4 py-2.5 text-center text-sky-700">Follow-up (ដង)</th>
-                            <th className="px-4 py-2.5 text-center text-emerald-700">ភ្ញៀវ (នាក់)</th>
-                            <th className="px-4 py-2.5 text-center">ណាត់មើល</th>
-                            <th className="px-4 py-2.5 text-center">បិទការលក់</th>
-                            <th className="px-4 py-2.5 text-right">Rate</th>
+                            <th className="px-4 py-3 font-semibold">#</th>
+                            <th className="px-4 py-3 font-semibold">ឈ្មោះ Sales</th>
+                            <th className="px-4 py-3 text-center font-semibold">Leads សរុប</th>
+                            <th className="px-4 py-3 text-center font-semibold text-sky-700">Follow-up (ដង)</th>
+                            <th className="px-4 py-3 text-center font-semibold text-emerald-700">ភ្ញៀវ (នាក់)</th>
+                            <th className="px-4 py-3 text-center font-semibold">ណាត់មើល</th>
+                            <th className="px-4 py-3 text-center font-semibold">បិទការលក់</th>
+                            <th className="px-4 py-3 text-right font-semibold">Rate</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
                           {leaderboard.map((m, idx) => (
-                            <tr key={m.id} className="hover:bg-slate-50/70">
-                              <td className="px-4 py-3 font-bold">
+                            <tr key={m.id} className="hover:bg-slate-50/80 transition">
+                              <td className="px-4 py-3 font-bold text-sm">
                                 {idx === 0 ? '🥇' : idx === 1 ? '🥈' : idx === 2 ? '🥉' : idx + 1}
                               </td>
                               <td className="px-4 py-3">
                                 <p className="font-bold text-slate-900">{m.displayName}</p>
                                 <p className="text-[11px] text-slate-400">{m.email}</p>
                               </td>
-                              <td className="px-4 py-3 text-center font-semibold text-slate-700">
+                              <td className="px-4 py-3 text-center font-semibold text-slate-700 tabular-nums">
                                 {m.total.toLocaleString()}
                               </td>
-                              <td className="px-4 py-3 text-center font-bold text-sky-600">
+                              <td className="px-4 py-3 text-center font-bold text-sky-600 tabular-nums">
                                 {m.todayActions} ដង
                               </td>
-                              <td className="px-4 py-3 text-center font-bold text-emerald-600">
+                              <td className="px-4 py-3 text-center font-bold text-emerald-600 tabular-nums">
                                 {m.todayUniqueLeads} នាក់
                               </td>
-                              <td className="px-4 py-3 text-center font-semibold text-purple-700">
+                              <td className="px-4 py-3 text-center font-semibold text-purple-700 tabular-nums">
                                 {m.viewing.toLocaleString()}
                               </td>
-                              <td className="px-4 py-3 text-center font-bold text-emerald-700">
+                              <td className="px-4 py-3 text-center font-bold text-emerald-700 tabular-nums">
                                 {m.closed.toLocaleString()}
                               </td>
                               <td className="px-4 py-3 text-right">
-                                <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">
+                                <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold tabular-nums">
                                   {m.rate}%
                                 </span>
                               </td>
@@ -1588,7 +1624,7 @@ export default function AdminDashboardPage() {
                     <select
                       value={bulkSalesId}
                       onChange={(e) => setBulkSalesId(e.target.value)}
-                      className="px-3 py-2 text-xs font-medium bg-slate-800 text-white border border-slate-600 rounded-xl"
+                      className="px-3 py-2 text-xs font-medium bg-slate-800 text-white border border-slate-600 rounded-xl focus:outline-none"
                     >
                       <option value="">-- ជ្រើសរើស Sales ដើម្បីផ្ទេរ --</option>
                       <option value="__unassigned__">ដកចេញ (Unassigned)</option>
@@ -1602,7 +1638,7 @@ export default function AdminDashboardPage() {
                       type="button"
                       disabled={bulkBusy || !bulkSalesId}
                       onClick={handleBulkAssign}
-                      className="px-4 py-2 text-xs font-semibold bg-[#b59472] text-white rounded-xl hover:bg-[#a1805f] disabled:opacity-50"
+                      className="px-4 py-2 text-xs font-semibold bg-[#b59472] text-white rounded-xl hover:bg-[#a1805f] disabled:opacity-50 transition"
                     >
                       ផ្ទេរទៅ Sales
                     </button>
@@ -1610,14 +1646,14 @@ export default function AdminDashboardPage() {
                       type="button"
                       disabled={bulkBusy}
                       onClick={handleBulkDelete}
-                      className="px-3.5 py-2 text-xs font-semibold bg-red-600 text-white rounded-xl hover:bg-red-700 disabled:opacity-50"
+                      className="px-3.5 py-2 text-xs font-semibold bg-red-600 text-white rounded-xl hover:bg-red-700 disabled:opacity-50 transition"
                     >
                       លុបទាំងអស់ ({selectedIds.length})
                     </button>
                     <button
                       type="button"
                       onClick={() => setSelectedIds([])}
-                      className="px-3 py-2 text-xs text-slate-300 hover:text-white"
+                      className="px-3 py-2 text-xs text-slate-300 hover:text-white transition"
                     >
                       បោះបង់
                     </button>
@@ -1627,100 +1663,122 @@ export default function AdminDashboardPage() {
 
               {/* Leads Management Table */}
               <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
-                <div className="p-4 border-b border-slate-100 grid grid-cols-1 sm:grid-cols-2 md:grid-cols-6 gap-3">
-                  <input
-                    type="text"
-                    placeholder="ស្វែងរកឈ្មោះ លេខទូរស័ព្ទ គម្រោង ឬប្រភព..."
-                    value={searchQuery}
-                    onChange={(e) => setSearchQuery(e.target.value)}
-                    className="px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#b59472]/40"
-                  />
-                  <select
-                    value={projectFilter}
-                    onChange={(e) => setProjectFilter(e.target.value)}
-                    className="px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
-                  >
-                    <option value="all">គម្រោងទាំងអស់</option>
-                    {PROJECT_OPTIONS.map((p) => (
-                      <option key={p} value={p}>
-                        {p}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    value={sourceFilter}
-                    onChange={(e) => setSourceFilter(e.target.value)}
-                    className="px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
-                  >
-                    <option value="all">ប្រភពទាំងអស់</option>
-                    {SOURCE_OPTIONS.map((s) => (
-                      <option key={s} value={s}>
-                        {s}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    value={statusFilter}
-                    onChange={(e) => setStatusFilter(e.target.value)}
-                    className="px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
-                  >
-                    <option value="all">ស្ថានភាពទាំងអស់</option>
-                    <option value="not_followed_up">⏳ មិនទាន់ Follow-up</option>
-                    {STATUS_OPTIONS.map((s) => (
-                      <option key={s.value} value={s.value}>
-                        {s.label}
-                      </option>
-                    ))}
-                  </select>
-                  <select
-                    value={assigneeFilter}
-                    onChange={(e) => setAssigneeFilter(e.target.value)}
-                    className="px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
-                  >
-                    <option value="all">អ្នកទទួលទាំងអស់</option>
-                    <option value="unassigned">មិនទាន់ចែក (Unassigned)</option>
-                    {salesTeam.map((m) => (
-                      <option key={m.id} value={m.id}>
-                        {m.full_name || m.email}
-                      </option>
-                    ))}
-                  </select>
-                  <div className="flex items-center gap-1.5">
+                <div className="p-4 border-b border-slate-100 space-y-3 bg-slate-50/40">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="font-bold text-slate-900 text-sm">
+                      📋 បញ្ជីគ្រប់គ្រងអតិថិជន (Leads Management)
+                    </h2>
+                    <div className="flex items-center gap-2">
+                      {hasActiveLeadFilters && (
+                        <button
+                          type="button"
+                          onClick={resetLeadFilters}
+                          className="text-xs font-semibold text-red-600 hover:text-red-700 bg-red-50 border border-red-200/80 px-2.5 py-1 rounded-lg transition"
+                        >
+                          ✕ សម្អាត Filter
+                        </button>
+                      )}
+                      <span className="text-xs font-semibold text-slate-500 bg-white border border-slate-200 px-2.5 py-1 rounded-lg tabular-nums">
+                        {filteredLeads.length.toLocaleString()} Leads
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-2.5">
                     <input
-                      type="date"
-                      value={leadDateFilter}
-                      onChange={(e) => setLeadDateFilter(e.target.value)}
-                      className={`w-full px-3 py-2 text-sm border rounded-xl cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#b59472]/40 ${
-                        leadDateFilter
-                          ? 'bg-[#b59472]/10 border-[#b59472] text-[#8a6a47] font-semibold'
-                          : 'bg-white border-slate-200 text-slate-700'
-                      }`}
-                      title="Filter តាមថ្ងៃ Follow-up"
+                      type="text"
+                      placeholder="🔍 ស្វែងរកឈ្មោះ លេខ គម្រោង..."
+                      value={searchQuery}
+                      onChange={(e) => setSearchQuery(e.target.value)}
+                      className="px-3.5 py-2 text-xs sm:text-sm bg-white border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#b59472]/40"
                     />
-                    {leadDateFilter && (
-                      <button
-                        type="button"
-                        onClick={() => setLeadDateFilter('')}
-                        className="px-2 py-2 text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl transition flex-shrink-0"
-                        title="សម្អាតថ្ងៃ"
-                      >
-                        ✕
-                      </button>
-                    )}
+                    <select
+                      value={projectFilter}
+                      onChange={(e) => setProjectFilter(e.target.value)}
+                      className="px-3 py-2 text-xs sm:text-sm border border-slate-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-[#b59472]/40"
+                    >
+                      <option value="all">គម្រោងទាំងអស់</option>
+                      {PROJECT_OPTIONS.map((p) => (
+                        <option key={p} value={p}>
+                          {p}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={sourceFilter}
+                      onChange={(e) => setSourceFilter(e.target.value)}
+                      className="px-3 py-2 text-xs sm:text-sm border border-slate-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-[#b59472]/40"
+                    >
+                      <option value="all">ប្រភពទាំងអស់</option>
+                      {SOURCE_OPTIONS.map((s) => (
+                        <option key={s} value={s}>
+                          {s}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={statusFilter}
+                      onChange={(e) => setStatusFilter(e.target.value)}
+                      className="px-3 py-2 text-xs sm:text-sm border border-slate-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-[#b59472]/40"
+                    >
+                      <option value="all">ស្ថានភាពទាំងអស់</option>
+                      <option value="not_followed_up">⏳ មិនទាន់ Follow-up</option>
+                      {STATUS_OPTIONS.map((s) => (
+                        <option key={s.value} value={s.value}>
+                          {s.label}
+                        </option>
+                      ))}
+                    </select>
+                    <select
+                      value={assigneeFilter}
+                      onChange={(e) => setAssigneeFilter(e.target.value)}
+                      className="px-3 py-2 text-xs sm:text-sm border border-slate-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-[#b59472]/40"
+                    >
+                      <option value="all">អ្នកទទួលទាំងអស់</option>
+                      <option value="unassigned">មិនទាន់ចែក (Unassigned)</option>
+                      {salesTeam.map((m) => (
+                        <option key={m.id} value={m.id}>
+                          {m.full_name || m.email}
+                        </option>
+                      ))}
+                    </select>
+                    <div className="flex items-center gap-1.5">
+                      <input
+                        type="date"
+                        value={leadDateFilter}
+                        onChange={(e) => setLeadDateFilter(e.target.value)}
+                        className={`w-full px-3 py-2 text-xs sm:text-sm border rounded-xl cursor-pointer focus:outline-none focus:ring-2 focus:ring-[#b59472]/40 ${
+                          leadDateFilter
+                            ? 'bg-[#b59472]/10 border-[#b59472] text-[#8a6a47] font-semibold'
+                            : 'bg-white border-slate-200 text-slate-700'
+                        }`}
+                        title="Filter តាមថ្ងៃ Follow-up"
+                      />
+                      {leadDateFilter && (
+                        <button
+                          type="button"
+                          onClick={() => setLeadDateFilter('')}
+                          className="px-2 py-2 text-xs font-bold bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl transition flex-shrink-0"
+                          title="សម្អាតថ្ងៃ"
+                        >
+                          ✕
+                        </button>
+                      )}
+                    </div>
                   </div>
                 </div>
 
                 {loading ? (
-                  <p className="p-10 text-center text-sm text-slate-400">កំពុងទាញទិន្នន័យ...</p>
+                  <p className="p-12 text-center text-sm text-slate-400">កំពុងទាញទិន្នន័យ...</p>
                 ) : filteredLeads.length === 0 ? (
-                  <p className="p-10 text-center text-sm text-slate-400">មិនមានទិន្នន័យ Leads ទេ</p>
+                  <p className="p-12 text-center text-sm text-slate-400">មិនមានទិន្នន័យ Leads ទេ</p>
                 ) : (
                   <>
                     <div className="overflow-x-auto">
                       <table className="w-full text-sm text-left">
-                        <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 text-xs uppercase tracking-wider">
+                        <thead className="bg-slate-50/90 text-slate-600 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider">
                           <tr>
-                            <th className="px-4 py-3 w-10">
+                            <th className="px-4 py-3.5 w-10">
                               <input
                                 type="checkbox"
                                 checked={allPageSelected}
@@ -1728,13 +1786,13 @@ export default function AdminDashboardPage() {
                                 className="w-4 h-4 rounded accent-[#b59472] cursor-pointer"
                               />
                             </th>
-                            <th className="px-4 py-3">អតិថិជន</th>
-                            <th className="px-4 py-3">គម្រោង</th>
-                            <th className="px-4 py-3">ប្រភព</th>
-                            <th className="px-4 py-3">Follow-up / ប្រវត្តិ Note</th>
-                            <th className="px-4 py-3">ស្ថានភាព</th>
-                            <th className="px-4 py-3">បែងចែកឱ្យ Sales</th>
-                            <th className="px-4 py-3 text-right">សកម្មភាព</th>
+                            <th className="px-4 py-3.5">អតិថិជន</th>
+                            <th className="px-4 py-3.5">គម្រោង</th>
+                            <th className="px-4 py-3.5">ប្រភព</th>
+                            <th className="px-4 py-3.5">Follow-up / ប្រវត្តិ Note</th>
+                            <th className="px-4 py-3.5">ស្ថានភាព</th>
+                            <th className="px-4 py-3.5">បែងចែកឱ្យ Sales</th>
+                            <th className="px-4 py-3.5 text-right">សកម្មភាព</th>
                           </tr>
                         </thead>
                         <tbody className="divide-y divide-slate-100">
@@ -1747,7 +1805,7 @@ export default function AdminDashboardPage() {
                               <tr
                                 key={lead.id}
                                 className={`transition ${
-                                  isChecked ? 'bg-[#b59472]/10' : 'hover:bg-slate-50/70'
+                                  isChecked ? 'bg-[#b59472]/10' : 'hover:bg-slate-50/80'
                                 }`}
                               >
                                 <td className="px-4 py-3.5">
@@ -1760,7 +1818,7 @@ export default function AdminDashboardPage() {
                                 </td>
                                 <td className="px-4 py-3.5 whitespace-nowrap">
                                   <p className="font-bold text-slate-900">{lead.name || 'No Name'}</p>
-                                  <p className="text-xs text-slate-500">{lead.phone || '-'}</p>
+                                  <p className="text-xs text-slate-500 mt-0.5">{lead.phone || '-'}</p>
                                   {lead.created_at && (
                                     <p className="text-[10px] text-slate-400 mt-0.5">
                                       📅 {formatDate(lead.created_at)}
@@ -1768,33 +1826,33 @@ export default function AdminDashboardPage() {
                                   )}
                                   {alert && (
                                     <span
-                                      className={`mt-1 inline-block px-2 py-0.5 text-[10px] font-semibold rounded-full border ${alert.badge}`}
+                                      className={`mt-1.5 inline-block px-2 py-0.5 text-[10px] font-semibold rounded-full border ${alert.badge}`}
                                     >
                                       {alert.label}
                                     </span>
                                   )}
                                 </td>
-                                <td className="px-4 py-3.5 text-slate-700 whitespace-nowrap">
+                                <td className="px-4 py-3.5 text-slate-700 font-medium whitespace-nowrap">
                                   {lead.project || '-'}
                                 </td>
                                 <td className="px-4 py-3.5 whitespace-nowrap">
-                                  <span className="px-2 py-0.5 text-[11px] font-medium rounded-md bg-slate-100 text-slate-700 border border-slate-200">
+                                  <span className="px-2.5 py-0.5 text-[11px] font-medium rounded-lg bg-slate-100 text-slate-700 border border-slate-200/80">
                                     {lead.source || 'Other'}
                                   </span>
                                 </td>
-                                <td className="px-4 py-3.5 min-w-[200px]">
+                                <td className="px-4 py-3.5 min-w-[210px]">
                                   <div className="flex flex-col gap-1.5">
                                     <div className="flex items-center gap-1.5">
                                       <input
                                         type="date"
                                         value={lead.follow_up_date ? lead.follow_up_date.split('T')[0] : ''}
                                         onChange={(e) => handleSetFollowUpDate(lead.id, e.target.value)}
-                                        className="text-xs border border-slate-200 rounded-lg px-2 py-1 bg-white"
+                                        className="text-xs border border-slate-200 rounded-lg px-2 py-1 bg-white focus:outline-none focus:ring-1 focus:ring-[#b59472]"
                                       />
                                       <button
                                         type="button"
                                         onClick={() => setHistoryLead(lead)}
-                                        className="inline-flex items-center gap-1 px-2 py-1 text-[11px] font-bold rounded-lg border border-[#b59472]/50 bg-[#b59472]/10 text-[#8a6a47] hover:bg-[#b59472]/20 whitespace-nowrap transition"
+                                        className="inline-flex items-center gap-1 px-2.5 py-1 text-[11px] font-bold rounded-lg border border-[#b59472]/50 bg-[#b59472]/10 text-[#8a6a47] hover:bg-[#b59472]/20 whitespace-nowrap transition"
                                         title="ចុចមើលប្រវត្តិ Follow-up & Note"
                                       >
                                         🔁 {leadLogs.length} ដង
@@ -1803,7 +1861,7 @@ export default function AdminDashboardPage() {
                                     {latestNote && (
                                       <p
                                         onClick={() => setHistoryLead(lead)}
-                                        className="text-[11px] text-slate-500 truncate max-w-[220px] cursor-pointer hover:text-slate-800"
+                                        className="text-[11px] text-slate-500 truncate max-w-[230px] cursor-pointer hover:text-slate-800 transition"
                                         title={latestNote}
                                       >
                                         📝 {latestNote}
@@ -1813,7 +1871,7 @@ export default function AdminDashboardPage() {
                                 </td>
                                 <td className="px-4 py-3.5 whitespace-nowrap">
                                   <span
-                                    className={`px-2.5 py-0.5 text-[11px] font-semibold rounded-full border ${
+                                    className={`px-2.5 py-1 text-[11px] font-semibold rounded-full border ${
                                       statusMeta(lead.status).badge
                                     }`}
                                   >
@@ -1824,9 +1882,9 @@ export default function AdminDashboardPage() {
                                   <select
                                     value={lead.assigned_to || ''}
                                     onChange={(e) => handleAssignLead(lead.id, e.target.value)}
-                                    className={`text-xs font-medium px-2.5 py-1.5 rounded-xl border cursor-pointer ${
+                                    className={`text-xs font-medium px-2.5 py-1.5 rounded-xl border cursor-pointer focus:outline-none ${
                                       lead.assigned_to
-                                        ? 'bg-white border-slate-200 text-slate-800'
+                                        ? 'bg-white border-slate-200 text-slate-800 hover:border-slate-300'
                                         : 'bg-amber-50 border-amber-300 text-amber-800'
                                     }`}
                                   >
@@ -1843,14 +1901,14 @@ export default function AdminDashboardPage() {
                                     <button
                                       type="button"
                                       onClick={() => openEditModal(lead)}
-                                      className="px-2.5 py-1.5 text-xs font-medium text-slate-700 bg-slate-50 border border-slate-200 rounded-lg hover:bg-slate-100 transition"
+                                      className="px-3 py-1.5 text-xs font-semibold text-slate-700 bg-white border border-slate-200 rounded-lg hover:bg-slate-50 transition"
                                     >
                                       កែ
                                     </button>
                                     <button
                                       type="button"
                                       onClick={() => handleDeleteLead(lead)}
-                                      className="px-2.5 py-1.5 text-xs font-medium text-red-600 bg-red-50 border border-red-100 rounded-lg hover:bg-red-100 transition"
+                                      className="px-3 py-1.5 text-xs font-semibold text-red-600 bg-red-50 border border-red-200/80 rounded-lg hover:bg-red-100 transition"
                                     >
                                       លុប
                                     </button>
@@ -1864,32 +1922,32 @@ export default function AdminDashboardPage() {
                     </div>
 
                     {/* Pagination Bar */}
-                    <div className="px-4 py-3 border-t border-slate-100 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
+                    <div className="px-4 py-3.5 border-t border-slate-100 bg-slate-50/40 flex flex-col sm:flex-row items-center justify-between gap-2 text-xs text-slate-500">
                       <span>
                         បង្ហាញជួរ{' '}
-                        <strong>
+                        <strong className="text-slate-700 tabular-nums">
                           {((currentPage - 1) * TABLE_PAGE_SIZE + 1).toLocaleString()} -{' '}
                           {Math.min(currentPage * TABLE_PAGE_SIZE, filteredLeads.length).toLocaleString()}
                         </strong>{' '}
-                        នៃ <strong>{filteredLeads.length.toLocaleString()}</strong> Leads
+                        នៃ <strong className="text-slate-700 tabular-nums">{filteredLeads.length.toLocaleString()}</strong> Leads
                       </span>
                       <div className="flex items-center gap-2">
                         <button
                           type="button"
                           disabled={currentPage === 1}
                           onClick={() => setCurrentPage((p) => Math.max(1, p - 1))}
-                          className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40"
+                          className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 font-medium transition"
                         >
                           ← មុន
                         </button>
-                        <span className="font-semibold text-slate-700">
+                        <span className="font-semibold text-slate-700 tabular-nums px-1">
                           ទំព័រ {currentPage} / {totalPages}
                         </span>
                         <button
                           type="button"
                           disabled={currentPage === totalPages}
                           onClick={() => setCurrentPage((p) => Math.min(totalPages, p + 1))}
-                          className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40"
+                          className="px-3 py-1.5 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 disabled:opacity-40 font-medium transition"
                         >
                           បន្ទាប់ →
                         </button>
@@ -1907,7 +1965,7 @@ export default function AdminDashboardPage() {
               <div className="bg-white p-4 rounded-2xl border border-slate-200/80 shadow-sm flex flex-col md:flex-row md:items-center justify-between gap-3">
                 <input
                   type="text"
-                  placeholder="ស្វែងរកឈ្មោះភ្ញៀវ លេខទូរស័ព្ទ ឬ Note..."
+                  placeholder="🔍 ស្វែងរកឈ្មោះភ្ញៀវ លេខទូរស័ព្ទ ឬ Note..."
                   value={followUpSearch}
                   onChange={(e) => setFollowUpSearch(e.target.value)}
                   className="flex-1 px-3.5 py-2 text-sm bg-slate-50 border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#b59472]/40"
@@ -1916,7 +1974,7 @@ export default function AdminDashboardPage() {
                   <select
                     value={followUpSalesFilter}
                     onChange={(e) => setFollowUpSalesFilter(e.target.value)}
-                    className="px-3 py-1.5 text-xs font-semibold border border-slate-200 rounded-xl bg-white"
+                    className="px-3 py-2 text-xs font-semibold border border-slate-200 rounded-xl bg-white focus:outline-none"
                   >
                     <option value="all">Sales ទាំងអស់</option>
                     {salesTeam.map((m) => (
@@ -1932,9 +1990,9 @@ export default function AdminDashboardPage() {
                       setFollowUpDateFilter('today');
                       setFollowUpSelectedDate('');
                     }}
-                    className={`px-3 py-1.5 text-xs font-semibold rounded-xl border transition ${
+                    className={`px-3.5 py-2 text-xs font-semibold rounded-xl border transition ${
                       followUpDateFilter === 'today'
-                        ? 'bg-[#b59472] text-white border-[#b59472]'
+                        ? 'bg-[#b59472] text-white border-[#b59472] shadow-sm'
                         : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
                     }`}
                   >
@@ -1949,7 +2007,7 @@ export default function AdminDashboardPage() {
                       setFollowUpSelectedDate(val);
                       setFollowUpDateFilter(val ? 'date' : 'today');
                     }}
-                    className={`px-3 py-1.5 text-xs font-semibold rounded-xl border transition cursor-pointer ${
+                    className={`px-3 py-2 text-xs font-semibold rounded-xl border transition cursor-pointer ${
                       followUpDateFilter === 'date'
                         ? 'bg-[#b59472] text-white border-[#b59472]'
                         : 'bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100'
@@ -1962,9 +2020,9 @@ export default function AdminDashboardPage() {
                       setFollowUpDateFilter('all');
                       setFollowUpSelectedDate('');
                     }}
-                    className={`px-3 py-1.5 text-xs font-semibold rounded-xl border transition ${
+                    className={`px-3.5 py-2 text-xs font-semibold rounded-xl border transition ${
                       followUpDateFilter === 'all'
-                        ? 'bg-[#b59472] text-white border-[#b59472]'
+                        ? 'bg-[#b59472] text-white border-[#b59472] shadow-sm'
                         : 'bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100'
                     }`}
                   >
@@ -1974,28 +2032,31 @@ export default function AdminDashboardPage() {
               </div>
 
               <div className="bg-white rounded-2xl border border-slate-200/80 shadow-sm overflow-hidden">
-                <div className="px-5 py-3.5 border-b border-slate-100 flex items-center justify-between">
+                <div className="px-5 py-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/40">
                   <h2 className="font-bold text-sm text-slate-800">
-                    📋 ប្រវត្តិ Follow-up របស់ផ្នែកលក់ ({filteredFollowUpRows.length.toLocaleString()} ដង)
+                    📋 ប្រវត្តិ Follow-up របស់ផ្នែកលក់
                   </h2>
+                  <span className="text-xs font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2.5 py-0.5 rounded-full tabular-nums">
+                    {filteredFollowUpRows.length.toLocaleString()} ដង
+                  </span>
                 </div>
 
                 {filteredFollowUpRows.length === 0 ? (
-                  <p className="p-10 text-center text-sm text-slate-400">
+                  <p className="p-12 text-center text-sm text-slate-400">
                     មិនមានសកម្មភាព Follow-up នៅក្នុងចន្លោះពេលនេះទេ
                   </p>
                 ) : (
                   <div className="overflow-x-auto">
                     <table className="w-full text-sm text-left">
-                      <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 text-xs uppercase tracking-wider">
+                      <thead className="bg-slate-50 text-slate-600 border-b border-slate-200 text-[11px] font-bold uppercase tracking-wider">
                         <tr>
-                          <th className="px-4 py-3 whitespace-nowrap">ម៉ោង / កាលបរិច្ឆេទ</th>
-                          <th className="px-4 py-3 whitespace-nowrap">អតិថិជន</th>
-                          <th className="px-4 py-3 whitespace-nowrap">គម្រោង</th>
-                          <th className="px-4 py-3 whitespace-nowrap">សកម្មភាព</th>
-                          <th className="px-4 py-3 min-w-[220px]">ចំណាំ (Note)</th>
-                          <th className="px-4 py-3 whitespace-nowrap">Sales</th>
-                          <th className="px-4 py-3 text-right whitespace-nowrap">សកម្មភាព</th>
+                          <th className="px-4 py-3.5 whitespace-nowrap">ម៉ោង / កាលបរិច្ឆេទ</th>
+                          <th className="px-4 py-3.5 whitespace-nowrap">អតិថិជន</th>
+                          <th className="px-4 py-3.5 whitespace-nowrap">គម្រោង</th>
+                          <th className="px-4 py-3.5 whitespace-nowrap">សកម្មភាព</th>
+                          <th className="px-4 py-3.5 min-w-[230px]">ចំណាំ (Note)</th>
+                          <th className="px-4 py-3.5 whitespace-nowrap">Sales</th>
+                          <th className="px-4 py-3.5 text-right whitespace-nowrap">សកម្មភាព</th>
                         </tr>
                       </thead>
                       <tbody className="divide-y divide-slate-100">
@@ -2004,34 +2065,34 @@ export default function AdminDashboardPage() {
                           const tel = formatPhoneLink(lead?.phone);
                           const cleanNote = (log.note || '-').replace(/^.*ចំណាំ:\s*/, '');
                           return (
-                            <tr key={`${log.lead_id}-${log.created_at}-${i}`} className="hover:bg-slate-50/70">
-                              <td className="px-4 py-3 whitespace-nowrap text-xs text-slate-500">
+                            <tr key={`${log.lead_id}-${log.created_at}-${i}`} className="hover:bg-slate-50/80 transition">
+                              <td className="px-4 py-3.5 whitespace-nowrap text-xs text-slate-500">
                                 {formatLogDateTime(log.created_at)}
                               </td>
-                              <td className="px-4 py-3 whitespace-nowrap">
+                              <td className="px-4 py-3.5 whitespace-nowrap">
                                 <p className="font-bold text-slate-900">{lead?.name || 'No Name'}</p>
                                 <p className="text-xs text-slate-500">{lead?.phone || '-'}</p>
                               </td>
-                              <td className="px-4 py-3 whitespace-nowrap text-slate-700">
+                              <td className="px-4 py-3.5 whitespace-nowrap text-slate-700 font-medium">
                                 {lead?.project || '-'}
                               </td>
-                              <td className="px-4 py-3 whitespace-nowrap">
-                                <span className="inline-block px-2.5 py-1 text-[11px] font-semibold rounded-full bg-slate-100 text-slate-700 border border-slate-200">
+                              <td className="px-4 py-3.5 whitespace-nowrap">
+                                <span className="inline-block px-2.5 py-1 text-[11px] font-semibold rounded-full bg-slate-100 text-slate-700 border border-slate-200/80">
                                   {formatActionLabel(log.action_type)}
                                 </span>
                               </td>
-                              <td className="px-4 py-3 text-xs text-slate-700 whitespace-pre-wrap leading-relaxed">
+                              <td className="px-4 py-3.5 text-xs text-slate-700 whitespace-pre-wrap leading-relaxed">
                                 {cleanNote}
                               </td>
-                              <td className="px-4 py-3 whitespace-nowrap text-xs font-medium text-slate-700">
+                              <td className="px-4 py-3.5 whitespace-nowrap text-xs font-semibold text-slate-700">
                                 {getRepName(log.sales_id)}
                               </td>
-                              <td className="px-4 py-3 text-right whitespace-nowrap">
+                              <td className="px-4 py-3.5 text-right whitespace-nowrap">
                                 <div className="inline-flex items-center gap-1.5">
                                   {tel && (
                                     <a
                                       href={`tel:${tel}`}
-                                      className="px-2.5 py-1 text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg hover:bg-emerald-100"
+                                      className="px-3 py-1.5 text-xs font-semibold bg-emerald-50 text-emerald-700 border border-emerald-200 rounded-lg hover:bg-emerald-100 transition"
                                     >
                                       Call
                                     </a>
@@ -2040,7 +2101,7 @@ export default function AdminDashboardPage() {
                                     <button
                                       type="button"
                                       onClick={() => openEditModal(lead)}
-                                      className="px-2.5 py-1 text-xs font-medium bg-slate-50 text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-100"
+                                      className="px-3 py-1.5 text-xs font-semibold bg-white text-slate-700 border border-slate-200 rounded-lg hover:bg-slate-50 transition"
                                     >
                                       កែ
                                     </button>
@@ -2066,13 +2127,13 @@ export default function AdminDashboardPage() {
       {historyLead && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-4">
           <div className="w-full max-w-lg bg-white rounded-2xl shadow-2xl border border-slate-100 p-6 max-h-[85vh] flex flex-col">
-            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3 mb-4">
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3.5 mb-4">
               <div>
                 <h3 className="text-base font-bold text-slate-900">
                   📝 Story &amp; Note របស់ភ្ញៀវ
                 </h3>
-                <p className="text-xs text-slate-500 mt-0.5">
-                  👤 <strong>{historyLead.name || 'No Name'}</strong>{' '}
+                <p className="text-xs text-slate-500 mt-1">
+                  👤 <strong className="text-slate-800">{historyLead.name || 'No Name'}</strong>{' '}
                   {historyLead.phone ? `• ${historyLead.phone}` : ''} • 🔁 Follow-up{' '}
                   <strong className="text-[#9c7954]">{allLeadLogs.length} ដង</strong>
                 </p>
@@ -2080,7 +2141,7 @@ export default function AdminDashboardPage() {
               <button
                 type="button"
                 onClick={() => setHistoryLead(null)}
-                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100"
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
               >
                 ✕
               </button>
@@ -2088,7 +2149,7 @@ export default function AdminDashboardPage() {
 
             <div className="flex-1 overflow-y-auto space-y-2.5 pr-1">
               {activeNoteStories.length === 0 ? (
-                <div className="py-10 text-center text-sm text-slate-400">
+                <div className="py-12 text-center text-sm text-slate-400">
                   មិនទាន់មាន Note ដែល Sales បានកត់ត្រាសម្រាប់ភ្ញៀវនេះទេ
                 </div>
               ) : (
@@ -2102,7 +2163,7 @@ export default function AdminDashboardPage() {
                     </p>
                     <div className="flex items-center justify-between gap-2 text-[11px] text-slate-400 pt-1">
                       <span>{formatLogDateTime(log.created_at)}</span>
-                      {log.sales_id && <span>Sales: {getRepName(log.sales_id)}</span>}
+                      {log.sales_id && <span className="font-medium text-slate-500">Sales: {getRepName(log.sales_id)}</span>}
                     </div>
                   </div>
                 ))
@@ -2116,42 +2177,51 @@ export default function AdminDashboardPage() {
       {showModal && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/50 backdrop-blur-[2px] p-4">
           <div className="w-full max-w-md bg-white rounded-2xl shadow-2xl border border-slate-100 p-6">
-            <h3 className="text-lg font-bold text-slate-900 mb-4">
-              {editingLead ? 'កែប្រែព័ត៌មានអតិថិជន' : 'បន្ថែមអតិថិជនថ្មី'}
-            </h3>
-            <form onSubmit={handleSaveLead} className="space-y-3">
+            <div className="flex items-center justify-between mb-4 pb-3 border-b border-slate-100">
+              <h3 className="text-lg font-bold text-slate-900">
+                {editingLead ? 'កែប្រែព័ត៌មានអតិថិជន' : 'បន្ថែមអតិថិជនថ្មី'}
+              </h3>
+              <button
+                type="button"
+                onClick={() => setShowModal(false)}
+                className="p-1.5 rounded-lg text-slate-400 hover:text-slate-700 hover:bg-slate-100 transition"
+              >
+                ✕
+              </button>
+            </div>
+            <form onSubmit={handleSaveLead} className="space-y-3.5">
               {!editingLead && formCreatedDatePreview && (
-                <div className="px-3.5 py-2 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex items-center justify-between">
+                <div className="px-3.5 py-2.5 rounded-xl bg-slate-50 border border-slate-200 text-xs text-slate-600 flex items-center justify-between">
                   <span>📅 ថ្ងៃបង្កើតភ្ញៀវថ្មី</span>
                   <strong className="text-slate-900">{formatDateOnly(formCreatedDatePreview)}</strong>
                 </div>
               )}
               <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">ឈ្មោះអតិថិជន *</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">ឈ្មោះអតិថិជន *</label>
                 <input
                   type="text"
                   required
                   value={formName}
                   onChange={(e) => setFormName(e.target.value)}
-                  className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl"
+                  className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#b59472]/40"
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">លេខទូរស័ព្ទ</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">លេខទូរស័ព្ទ</label>
                 <input
                   type="text"
                   value={formPhone}
                   onChange={(e) => setFormPhone(e.target.value)}
-                  className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl"
+                  className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#b59472]/40"
                 />
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">គម្រោង</label>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">គម្រោង</label>
                   <select
                     value={formProject}
                     onChange={(e) => setFormProject(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-[#b59472]/40"
                   >
                     {PROJECT_OPTIONS.map((p) => (
                       <option key={p} value={p}>
@@ -2161,11 +2231,11 @@ export default function AdminDashboardPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">ប្រភព (Source)</label>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">ប្រភព (Source)</label>
                   <select
                     value={formSource}
                     onChange={(e) => setFormSource(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-[#b59472]/40"
                   >
                     {SOURCE_OPTIONS.map((s) => (
                       <option key={s} value={s}>
@@ -2177,11 +2247,11 @@ export default function AdminDashboardPage() {
               </div>
               <div className="grid grid-cols-2 gap-3">
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">ស្ថានភាព</label>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">ស្ថានភាព</label>
                   <select
                     value={formStatus}
                     onChange={(e) => setFormStatus(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-[#b59472]/40"
                   >
                     {STATUS_OPTIONS.map((s) => (
                       <option key={s.value} value={s.value}>
@@ -2191,13 +2261,13 @@ export default function AdminDashboardPage() {
                   </select>
                 </div>
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">
                     បែងចែកឱ្យ Sales
                   </label>
                   <select
                     value={formAssignee}
                     onChange={(e) => setFormAssignee(e.target.value)}
-                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white"
+                    className="w-full px-3 py-2 text-sm border border-slate-200 rounded-xl bg-white focus:outline-none focus:ring-2 focus:ring-[#b59472]/40"
                   >
                     <option value="">-- មិនទាន់ចែក --</option>
                     {salesTeam.map((m) => (
@@ -2210,37 +2280,37 @@ export default function AdminDashboardPage() {
               </div>
               {editingLead && (
                 <div>
-                  <label className="block text-xs font-medium text-slate-600 mb-1">ថ្ងៃ Follow-up ភ្ញៀវ</label>
+                  <label className="block text-xs font-semibold text-slate-600 mb-1">ថ្ងៃ Follow-up ភ្ញៀវ</label>
                   <input
                     type="date"
                     value={formFollowUpDate}
                     onChange={(e) => setFormFollowUpDate(e.target.value)}
-                    className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl"
+                    className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#b59472]/40"
                   />
                 </div>
               )}
               <div>
-                <label className="block text-xs font-medium text-slate-600 mb-1">កំណត់ចំណាំ</label>
+                <label className="block text-xs font-semibold text-slate-600 mb-1">កំណត់ចំណាំ</label>
                 <textarea
                   rows={3}
                   value={formNotes}
                   onChange={(e) => setFormNotes(e.target.value)}
-                  className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl"
+                  className="w-full px-3.5 py-2 text-sm border border-slate-200 rounded-xl focus:outline-none focus:ring-2 focus:ring-[#b59472]/40"
                 />
               </div>
-              <div className="flex justify-end gap-2 pt-3">
+              <div className="flex justify-end gap-2 pt-3 border-t border-slate-100">
                 <button
                   type="button"
                   onClick={() => setShowModal(false)}
                   disabled={saving}
-                  className="px-4 py-2 text-sm border border-slate-200 rounded-xl"
+                  className="px-4 py-2 text-sm font-medium border border-slate-200 rounded-xl hover:bg-slate-50 transition"
                 >
                   បោះបង់
                 </button>
                 <button
                   type="submit"
                   disabled={saving}
-                  className="px-5 py-2 text-sm font-semibold bg-[#b59472] text-white rounded-xl hover:bg-[#a1805f] disabled:opacity-60"
+                  className="px-5 py-2 text-sm font-semibold bg-[#b59472] text-white rounded-xl hover:bg-[#a1805f] disabled:opacity-60 transition shadow-sm"
                 >
                   {saving ? 'កំពុងរក្សាទុក...' : 'រក្សាទុក'}
                 </button>
