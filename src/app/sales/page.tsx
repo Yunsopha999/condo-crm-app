@@ -109,6 +109,20 @@ const formatLogDateTime = (iso?: string) => {
   }
 };
 
+// ម៉ោង និងថ្ងៃខែឆ្នាំសម្រាប់ផ្ញើចូល Telegram (Asia/Phnom_Penh)
+const formatTelegramDateTime = (iso?: string) => {
+  const d = iso ? new Date(iso) : new Date();
+  return d.toLocaleString('en-GB', {
+    timeZone: 'Asia/Phnom_Penh',
+    day: '2-digit',
+    month: '2-digit',
+    year: 'numeric',
+    hour: '2-digit',
+    minute: '2-digit',
+    hour12: true,
+  });
+};
+
 const getFollowUpAlert = (lead: Lead) => {
   const status = (lead.status || 'new').toLowerCase();
   if (status === 'closed' || status === 'lost') return null;
@@ -745,16 +759,18 @@ export default function SalesWorkspacePage() {
           );
         }
 
+        const createdDate = formatTelegramDateTime(nowIso);
         const targetRepName = isAdmin ? getRepName(assignedTo) : userName || userEmail || 'Sales';
         const assigneeText = isAdmin
           ? `\n🧑‍💼 Sales: <b>${getRepName(assignedTo)}</b>`
           : `\n🧑‍💼 បន្ថែមដោយ: <b>${userName || userEmail || 'Sales'}</b>`;
         const notesText = payload.notes ? `\n📝 ចំណាំ: ${payload.notes}` : '';
+
         fetch('/api/telegram/notify', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({
-            message: `🆕 <b>មានអតិថិជនថ្មី (New Lead)</b>\n👤 ភ្ញៀវ: ${payload.name}\n📞 លេខ: ${payload.phone || 'N/A'}\n🏢 គម្រោង: ${payload.project || 'N/A'}\n📌 ស្ថានភាព: <b>${statusMeta(payload.status).label}</b>${assigneeText}${notesText}`,
+            message: `🆕 <b>មានអតិថិជនថ្មី (New Lead)</b>\n📅 ថ្ងៃខែឆ្នាំ: <b>${createdDate}</b>\n👤 ភ្ញៀវ: ${payload.name}\n📞 លេខ: ${payload.phone || 'N/A'}\n🏢 គម្រោង: ${payload.project || 'N/A'}\n📌 ស្ថានភាព: <b>${statusMeta(payload.status).label}</b>${assigneeText}${notesText}`,
             threadId: getSalesThreadId(targetRepName),
           }),
         }).catch(() => {});
